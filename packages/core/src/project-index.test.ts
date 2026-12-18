@@ -311,7 +311,7 @@ describe('ProjectIndex', () => {
     expect(index.sourcePath('ignored-new.ts')).toBeUndefined();
   });
 
-  it('keeps UTF-8 byte positions valid during incremental emoji edits', async () => {
+  it('keeps source positions valid during incremental emoji edits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'shishan-unicode-'));
     const unicodeSource = (emoji: string): string =>
       simpleTs(1).replace('return 1;', 'return "' + emoji + '";');

@@ -10,7 +10,15 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./schema": "./schema/shishan-ir.schema.json"
+    "./schema": "./schema/shishan-ir.schema.json",
+    "./architecture": {
+      "types": "./dist/architecture.d.ts",
+      "import": "./dist/architecture.js"
+    },
+    "./structure": {
+      "types": "./dist/structure.d.ts",
+      "import": "./dist/structure.js"
+    }
   },
   "files": [
     "dist",

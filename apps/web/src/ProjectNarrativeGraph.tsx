@@ -1,16 +1,11 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
   Controls,
   MiniMap,
+  MarkerType,
+  Position,
   ReactFlow,
   type Edge,
   type Node,
@@ -23,23 +18,23 @@ import type {
 } from '@shishan/protocol';
 import {
   PROJECT_NODE_WIDTH,
+  PROJECT_NODE_HEIGHT,
   layoutProjectFlow
 } from './project-graph-layout.js';
 import { useI18n, type MessageKey } from './i18n.js';
+import { GraphCard } from './GraphCard.js';
+import { readingViewport } from './graph-reading.js';
 
 interface ProjectNarrativeGraphProps {
   flow: ProjectNarrativeFlow;
   selectedNodeId?: string;
   onInspect(node: ProjectNarrativeNode): void;
-  onSelectSource(node: ProjectNarrativeNode): void;
-  onOpenFunction(node: ProjectNarrativeNode): void;
 }
 
 interface ProjectCardProps {
   node: ProjectNarrativeNode;
+  selected: boolean;
   onInspect(node: ProjectNarrativeNode): void;
-  onSelectSource(node: ProjectNarrativeNode): void;
-  onOpenFunction(node: ProjectNarrativeNode): void;
 }
 
 const kindLabelKeys: Record<ProjectNarrativeNode['kind'], MessageKey> = {
@@ -75,36 +70,17 @@ function useNarrowProjectGraph(): boolean {
   return narrow;
 }
 
-function ProjectCard({
-  node,
-  onInspect,
-  onSelectSource,
-  onOpenFunction
-}: ProjectCardProps) {
+function ProjectCard({ node, selected, onInspect }: ProjectCardProps) {
   const { t } = useI18n();
   return (
-    <article className={'project-card project-kind-' + node.kind}>
-      <div className="project-card-kicker">
-        <span>{t(kindLabelKeys[node.kind])}</span>
-        <span>{node.id}</span>
-      </div>
-      <h3>{node.label}</h3>
-      <p>{node.summary}</p>
-      <div className="project-card-actions">
-        <button type="button" onClick={() => onInspect(node)}>
-          {t('node.details')}
-        </button>
-        {node.source?.narrativeId ? (
-          <button type="button" onClick={() => onOpenFunction(node)}>
-            {t('node.functionStory')}
-          </button>
-        ) : node.source ? (
-          <button type="button" onClick={() => onSelectSource(node)}>
-            {node.source.symbol ?? t('node.source')}
-          </button>
-        ) : null}
-      </div>
-    </article>
+    <GraphCard
+      title={node.label}
+      summary={node.summary}
+      kindLabel={t(kindLabelKeys[node.kind])}
+      className={'project-card project-kind-' + node.kind}
+      selected={selected}
+      onInspect={() => onInspect(node)}
+    />
   );
 }
 
@@ -134,13 +110,12 @@ function edgeLabel(
 export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
   flow,
   selectedNodeId,
-  onInspect,
-  onSelectSource,
-  onOpenFunction
+  onInspect
 }: ProjectNarrativeGraphProps) {
   const { t } = useI18n();
   const narrow = useNarrowProjectGraph();
   const canvas = useRef<HTMLDivElement>(null);
+  const graph = useRef<ReactFlowInstance | null>(null);
   const positions = useMemo(
     () => layoutProjectFlow(flow, narrow ? 'TB' : 'LR'),
     [flow, narrow]
@@ -154,22 +129,25 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
   );
   const focusEntry = useCallback(
     (instance: ReactFlowInstance) => {
-      if (!narrow || !entryNode) {
+      graph.current = instance;
+      if (!entryNode) {
         return;
       }
-      const position = positions.get(entryNode.id);
       const bounds = canvas.current?.getBoundingClientRect();
-      if (!position || !bounds) {
+      if (!bounds) {
         return;
       }
-      const zoom = 0.9;
-      void instance.setViewport({
-        x:
-          bounds.width / 2 -
-          (position.x + PROJECT_NODE_WIDTH / 2) * zoom,
-        y: 32 - position.y * zoom,
-        zoom
-      });
+      void instance.setViewport(
+        readingViewport(
+          positions,
+          entryNode.id,
+          PROJECT_NODE_WIDTH,
+          PROJECT_NODE_HEIGHT,
+          bounds.width,
+          bounds.height,
+          narrow ? 'TB' : 'LR'
+        )
+      );
     },
     [entryNode, narrow, positions]
   );
@@ -178,6 +156,9 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
       flow.nodes.map((item) => ({
         id: item.id,
         position: positions.get(item.id) ?? { x: 0, y: 0 },
+        sourcePosition: narrow ? Position.Bottom : Position.Right,
+        targetPosition: narrow ? Position.Top : Position.Left,
+        focusable: false,
         style: {
           width: PROJECT_NODE_WIDTH,
           border: 'none',
@@ -189,14 +170,13 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
           label: (
             <ProjectCard
               node={item}
+              selected={item.id === selectedNodeId}
               onInspect={onInspect}
-              onSelectSource={onSelectSource}
-              onOpenFunction={onOpenFunction}
             />
           )
         }
       })),
-    [flow.nodes, onInspect, onOpenFunction, onSelectSource, positions, selectedNodeId]
+    [flow.nodes, onInspect, positions, selectedNodeId, narrow]
   );
   const edges = useMemo<Edge[]>(
     () =>
@@ -206,11 +186,11 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
         target: item.target,
         label: edgeLabel(item, t),
         type: 'smoothstep',
-        animated: item.kind === 'calls',
+        markerEnd: { type: MarkerType.ArrowClosed },
         className: 'project-edge-' + item.kind,
         labelStyle: {
           fill: '#506058',
-          fontSize: 11,
+          fontSize: 13,
           fontWeight: 700
         },
         style: { strokeWidth: 2 }
@@ -230,8 +210,6 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
         key={flow.id + (narrow ? ':narrow' : ':wide')}
         nodes={nodes}
         edges={edges}
-        fitView={!narrow}
-        fitViewOptions={{ padding: 0.18, minZoom: 0.42, maxZoom: 1.05 }}
         onInit={focusEntry}
         minZoom={0.12}
         maxZoom={1.6}
@@ -245,7 +223,7 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
           size={1}
           variant={BackgroundVariant.Dots}
         />
-        {!narrow ? (
+        {!narrow && flow.nodes.length > 8 ? (
           <MiniMap
             pannable
             zoomable
@@ -255,6 +233,28 @@ export const ProjectNarrativeGraph = memo(function ProjectNarrativeGraph({
         ) : null}
         <Controls showInteractive={false} />
       </ReactFlow>
+      <div className="graph-reading-tools">
+        <button
+          type="button"
+          onClick={() => {
+            if (graph.current) focusEntry(graph.current);
+          }}
+        >
+          {t('graph.readable')}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void graph.current?.fitView({
+              padding: 0.15,
+              minZoom: 0.08,
+              maxZoom: 1
+            });
+          }}
+        >
+          {t('graph.fitAll')}
+        </button>
+      </div>
     </div>
   );
 });

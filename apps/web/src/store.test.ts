@@ -88,6 +88,24 @@ describe('project patch store', () => {
     const next = applyProjectPatch(state, patch);
     expect(next.files.get('a.ts')?.contentHash).toBe('a2');
     expect(next.files.get('b.ts')).toBe(untouched);
+    expect(state.files.get('a.ts')?.contentHash).toBe('a1');
+    expect(next.files).not.toBe(state.files);
+  });
+
+  it('removes deleted records without changing the previous page state', () => {
+    const state = stateFromSnapshot({
+      protocolVersion: PROTOCOL_VERSION, generation: 1, rootName: 'demo',
+      projectNarrative: null, projectDiagnostics: [],
+      files: [file('a.ts', 'a1'), file('b.ts', 'b1')], coverage, metrics
+    });
+    const next = applyProjectPatch(state, {
+      protocolVersion: PROTOCOL_VERSION, generation: 2,
+      projectNarrativeChanged: false, upsertFiles: [file('c.ts', 'c1')],
+      removedFiles: ['a.ts'], coverage, metrics
+    });
+    expect([...next.files.keys()]).toEqual(['b.ts', 'c.ts']);
+    expect([...state.files.keys()]).toEqual(['a.ts', 'b.ts']);
+    expect(next.files.get('b.ts')).toBe(state.files.get('b.ts'));
   });
 
   it('ignores duplicate or out-of-order patches', () => {

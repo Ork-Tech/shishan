@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type {
   NarrativeNode,
   ProjectNarrativeFlow,
@@ -6,11 +6,7 @@ import type {
   SourceRange
 } from '@shishan/protocol';
 import { useI18n } from './i18n.js';
-import {
-  narrativeDetails,
-  narrativeOutline,
-  projectNodeRelations
-} from './narrative-levels.js';
+import { narrativeDetails, narrativeOutline, projectNodeRelations } from './narrative-levels.js';
 
 type InspectorLevel = 'overview' | 'flow' | 'implementation';
 
@@ -19,6 +15,7 @@ interface ProjectNodeInspectorProps {
   node: ProjectNarrativeNode;
   narrative?: NarrativeNode;
   onClose(): void;
+  onNavigate(id: string): void;
   onSelectSource(range: SourceRange): void;
   onOpenFunction(node: ProjectNarrativeNode): void;
 }
@@ -40,7 +37,7 @@ const inspectorLevelKeys = {
 } as const;
 
 // @shishan function project-node-inspector
-// @summary Present one project node as overview, nested function flow, and implementation details
+// @summary 点开节点后可以沿连线跳到前后步骤，也可以查看当前函数已有的步骤、实现细节和源码。
 // @input selected project flow, node, and optional bound function narrative
 // @output interactive progressive-detail panel with source navigation
 export function ProjectNodeInspector({
@@ -48,35 +45,44 @@ export function ProjectNodeInspector({
   node,
   narrative,
   onClose,
+  onNavigate,
   onSelectSource,
   onOpenFunction
 }: ProjectNodeInspectorProps) {
   const { t } = useI18n();
-  const [level, setLevel] = useState<InspectorLevel>('overview');
-  const outline = useMemo(
-    () => (narrative ? narrativeOutline(narrative) : []),
-    [narrative]
-  );
-  const details = useMemo(
-    () => (narrative ? narrativeDetails(narrative) : []),
-    [narrative]
-  );
-  const relations = useMemo(
-    () => projectNodeRelations(flow, node.id),
-    [flow, node.id]
-  );
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [requestedLevel, setLevel] = useState<InspectorLevel>('overview');
+  const outline = useMemo(() => (narrative ? narrativeOutline(narrative) : []), [narrative]);
+  const details = useMemo(() => (narrative ? narrativeDetails(narrative) : []), [narrative]);
+  const relations = useMemo(() => projectNodeRelations(flow, node.id), [flow, node.id]);
   const sourceRange = node.source?.range;
+  const levels: InspectorLevel[] = ['overview'];
+  if (outline.length > 1 || details.length > 0) levels.push('flow');
+  if (details.length > 0) levels.push('implementation');
+  const level = levels.includes(requestedLevel) ? requestedLevel : 'overview';
 
   useEffect(() => setLevel('overview'), [node.id]);
+  useEffect(() => {
+    closeButton.current?.focus();
+  }, [node.id]);
 
   return (
-    <aside className="project-node-inspector" aria-label={t('inspector.title')}>
+    <aside
+      className="project-node-inspector"
+      aria-label={t('inspector.title')}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       <header>
         <div>
-          <span className="eyebrow">{t('inspector.title')}</span>
           <h2>{node.label}</h2>
         </div>
         <button
+          ref={closeButton}
           className="inspector-close"
           type="button"
           aria-label={t('inspector.close')}
@@ -86,20 +92,22 @@ export function ProjectNodeInspector({
         </button>
       </header>
 
-      <div className="inspector-levels" role="tablist" aria-label={t('inspector.level')}>
-        {(['overview', 'flow', 'implementation'] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={level === item}
-            className={level === item ? 'active' : ''}
-            onClick={() => setLevel(item)}
-          >
-            {t(inspectorLevelKeys[item])}
-          </button>
-        ))}
-      </div>
+      {levels.length > 1 && (
+        <div className="inspector-levels" role="tablist" aria-label={t('inspector.level')}>
+          {levels.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={level === item}
+              className={level === item ? 'active' : ''}
+              onClick={() => setLevel(item)}
+            >
+              {t(inspectorLevelKeys[item])}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="inspector-content">
         {level === 'overview' ? (
@@ -114,96 +122,84 @@ export function ProjectNodeInspector({
                 </code>
               </section>
             ) : null}
-            <section>
-              <h3>{t('inspector.relationships')}</h3>
-              <dl className="project-relations">
-                <div>
-                  <dt>{t('inspector.incoming')}</dt>
-                  <dd>
-                    {relations.incoming.length > 0
-                      ? relations.incoming.map(({ edge, node: related }) => (
-                          <span key={edge.id}>{related?.label ?? edge.source}</span>
-                        ))
-                      : t('inspector.noIncoming')}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('inspector.outgoing')}</dt>
-                  <dd>
-                    {relations.outgoing.length > 0
-                      ? relations.outgoing.map(({ edge, node: related }) => (
-                          <span key={edge.id}>{related?.label ?? edge.target}</span>
-                        ))
-                      : t('inspector.noOutgoing')}
-                  </dd>
-                </div>
-              </dl>
-            </section>
+            <dl className="project-relations" aria-label={t('inspector.relationships')}>
+              {(['incoming', 'outgoing'] as const).map(
+                (direction) =>
+                  relations[direction].length > 0 && (
+                    <div key={direction}>
+                      <dt>
+                        {t(direction === 'incoming' ? 'inspector.incoming' : 'inspector.outgoing')}
+                      </dt>
+                      <dd>
+                        {relations[direction].map(
+                          ({ edge, node: related }) =>
+                            related && (
+                              <button
+                                type="button"
+                                key={edge.id}
+                                onClick={() => onNavigate(related.id)}
+                              >
+                                {related.label}
+                              </button>
+                            )
+                        )}
+                      </dd>
+                    </div>
+                  )
+              )}
+            </dl>
           </div>
         ) : null}
 
-        {level === 'flow' ? (
-          narrative ? (
-            <section className="inspector-flow-list">
-              <p className="inspector-count">
-                {t('inspector.flowNodes', { count: outline.length })}
-              </p>
-              {outline.map(({ node: item, depth }) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  style={{ '--outline-depth': depth } as CSSProperties}
-                  onClick={() => onSelectSource(item.source)}
-                >
-                  <span>{t(narrativeKindKeys[item.kind])}</span>
-                  <strong>{item.name ?? item.localId}</strong>
-                  <small>{item.summary}</small>
-                </button>
-              ))}
-            </section>
-          ) : (
-            <p className="inspector-empty">{t('inspector.noFunction')}</p>
-          )
-        ) : null}
+        {level === 'flow' && (
+          <section className="inspector-flow-list">
+            {outline.map(({ node: item, depth }) => (
+              <button
+                type="button"
+                key={item.id}
+                style={{ '--outline-depth': depth } as CSSProperties}
+                onClick={() => onSelectSource(item.source)}
+              >
+                <span>{t(narrativeKindKeys[item.kind])}</span>
+                <strong>{item.name ?? item.localId}</strong>
+                <small>{item.summary}</small>
+              </button>
+            ))}
+          </section>
+        )}
 
-        {level === 'implementation' ? (
-          details.length > 0 ? (
-            <section className="inspector-detail-list">
-              {details.map(({ detail, parent }) => (
-                <button
-                  type="button"
-                  key={detail.id}
-                  onClick={() => onSelectSource(detail.source)}
-                >
-                  <span>{parent.name ?? parent.localId}</span>
-                  <strong>{detail.summary}</strong>
-                  <small>
-                    L{detail.source.start.line + 1} ·{' '}
-                    {t('details.coveredStatements', {
-                      count: detail.coveredStatements
-                    })}
-                  </small>
-                </button>
-              ))}
-            </section>
-          ) : (
-            <p className="inspector-empty">{t('details.none')}</p>
-          )
-        ) : null}
+        {level === 'implementation' && (
+          <section className="inspector-detail-list">
+            {details.map(({ detail, parent }) => (
+              <button type="button" key={detail.id} onClick={() => onSelectSource(detail.source)}>
+                <span>{parent.name ?? parent.localId}</span>
+                <strong>{detail.summary}</strong>
+                <small>
+                  L{detail.source.start.line + 1} ·{' '}
+                  {t('details.coveredStatements', {
+                    count: detail.coveredStatements
+                  })}
+                </small>
+              </button>
+            ))}
+          </section>
+        )}
       </div>
 
-      <footer>
-        {sourceRange ? (
-          <button type="button" onClick={() => onSelectSource(sourceRange)}>
-            {t('inspector.openSource')}
-          </button>
-        ) : null}
-        {narrative ? (
-          <button type="button" onClick={() => onOpenFunction(node)}>
-            {t('inspector.openFunction')}
-          </button>
-        ) : null}
-      </footer>
+      {(sourceRange || narrative) && (
+        <footer>
+          {sourceRange ? (
+            <button type="button" onClick={() => onSelectSource(sourceRange)}>
+              {t('inspector.openSource')}
+            </button>
+          ) : null}
+          {narrative ? (
+            <button type="button" onClick={() => onOpenFunction(node)}>
+              {t(narrative.children.length ? 'inspector.openFunction' : 'inspector.readFunction')}
+            </button>
+          ) : null}
+        </footer>
+      )}
     </aside>
   );
 }

@@ -1,12 +1,14 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
   Controls,
   MiniMap,
+  MarkerType,
   ReactFlow,
   type Edge,
-  type Node
+  type Node,
+  type ReactFlowInstance
 } from '@xyflow/react';
 import type {
   NarrativeEdge,
@@ -15,8 +17,8 @@ import type {
 } from '@shishan/protocol';
 import {
   GRAPH_NODE_WIDTH,
+  GRAPH_NODE_HEIGHT,
   MAX_GRAPH_NODES,
-  initialGraphMinZoom,
   layoutWithDagre,
   needsLargeGraphLayout,
   prepareGraph,
@@ -24,6 +26,9 @@ import {
   type GraphPosition
 } from './graph-layout.js';
 import { useI18n, type MessageKey } from './i18n.js';
+import { GraphCard } from './GraphCard.js';
+import { NarrativeNodeInspector } from './NarrativeNodeInspector.js';
+import { narrativeTitle, readingViewport } from './graph-reading.js';
 
 interface NarrativeGraphProps {
   narrative: NarrativeNode;
@@ -32,7 +37,8 @@ interface NarrativeGraphProps {
 
 interface NarrativeCardProps {
   narrative: NarrativeNode;
-  onSelectSource(range: SourceRange): void;
+  selected: boolean;
+  onInspect(node: NarrativeNode, trigger: HTMLButtonElement): void;
 }
 
 const kindLabelKeys: Record<NarrativeNode['kind'], MessageKey> = {
@@ -45,83 +51,17 @@ const kindLabelKeys: Record<NarrativeNode['kind'], MessageKey> = {
   async: 'narrative.kind.async'
 };
 
-function NarrativeCard({
-  narrative,
-  onSelectSource
-}: NarrativeCardProps) {
+function NarrativeCard({ narrative, selected, onInspect }: NarrativeCardProps) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const semanticFields = [
-    ['field.condition', narrative.fields.condition],
-    ['field.target', narrative.fields.target],
-    ['field.failure', narrative.fields.failure],
-    ['field.resume', narrative.fields.resume]
-  ]
-    .flatMap(([key, values]) =>
-      Array.isArray(values)
-        ? values.slice(0, 2).map((value) => ({
-            label: t(key as MessageKey),
-            value
-          }))
-        : []
-    );
-
   return (
-    <article className={'narrative-card kind-' + narrative.kind}>
-      <div className="card-kicker">
-        <span>{t(kindLabelKeys[narrative.kind])}</span>
-        <button
-          className="source-link"
-          type="button"
-          onClick={() => onSelectSource(narrative.source)}
-        >
-          L{narrative.source.start.line + 1}
-        </button>
-      </div>
-      <h3>{narrative.name ?? narrative.localId}</h3>
-      <p>{narrative.summary || t('summary.missing')}</p>
-      {semanticFields.length > 0 ? (
-        <dl className="semantic-fields">
-          {semanticFields.map((field, index) => (
-            <div key={field.label + ':' + index}>
-              <dt>{field.label}</dt>
-              <dd>{field.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      {narrative.details.length > 0 ? (
-        <div className="detail-area">
-          <button
-            className="detail-toggle"
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <span>{narrative.details.length}</span>
-            {t(
-              narrative.details.length === 1
-                ? 'details.note'
-                : 'details.notes'
-            )}
-          </button>
-          {expanded ? (
-            <ul>
-              {narrative.details.map((detail) => (
-                <li key={detail.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectSource(detail.source)}
-                  >
-                    {detail.summary}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
-    </article>
+    <GraphCard
+      title={narrativeTitle(narrative)}
+      summary={narrative.summary}
+      kindLabel={t(kindLabelKeys[narrative.kind])}
+      className={'narrative-card kind-' + narrative.kind}
+      selected={selected}
+      onInspect={(trigger) => onInspect(narrative, trigger)}
+    />
   );
 }
 
@@ -152,6 +92,21 @@ export const NarrativeGraph = memo(function NarrativeGraph({
   onSelectSource
 }: NarrativeGraphProps) {
   const { t } = useI18n();
+  const canvas = useRef<HTMLDivElement>(null);
+  const graph = useRef<ReactFlowInstance | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [selectedId, setSelectedId] = useState('');
+  const inspect = useCallback(
+    (node: NarrativeNode, button: HTMLButtonElement) => {
+      trigger.current = button;
+      setSelectedId(node.id);
+    },
+    []
+  );
+  const close = useCallback(() => {
+    setSelectedId('');
+    trigger.current?.focus({ preventScroll: true });
+  }, []);
   const model = useMemo(() => prepareGraph(narrative), [narrative]);
   const fallbackPositions = useMemo(() => layoutWithDagre(model), [model]);
   const [largePositions, setLargePositions] = useState<
@@ -187,12 +142,31 @@ export const NarrativeGraph = memo(function NarrativeGraph({
   }, [model]);
 
   const positions = largePositions ?? fallbackPositions;
-  const fitViewMinZoom = initialGraphMinZoom(model.narratives.length);
+  const selected = model.narratives.find((node) => node.id === selectedId);
+  const focusEntry = useCallback(
+    (instance: ReactFlowInstance) => {
+      graph.current = instance;
+      const bounds = canvas.current?.getBoundingClientRect();
+      if (bounds)
+        void instance.setViewport(
+          readingViewport(
+            positions,
+            narrative.id,
+            GRAPH_NODE_WIDTH,
+            GRAPH_NODE_HEIGHT,
+            bounds.width,
+            bounds.height
+          )
+        );
+    },
+    [positions, narrative.id]
+  );
   const nodes = useMemo<Node[]>(
     () =>
       model.narratives.map((item) => ({
         id: item.id,
         position: positions.get(item.id) ?? { x: 0, y: 0 },
+        focusable: false,
         style: {
           width: GRAPH_NODE_WIDTH,
           border: 'none',
@@ -203,12 +177,13 @@ export const NarrativeGraph = memo(function NarrativeGraph({
           label: (
             <NarrativeCard
               narrative={item}
-              onSelectSource={onSelectSource}
+              selected={item.id === selectedId}
+              onInspect={inspect}
             />
           )
         }
       })),
-    [model.narratives, onSelectSource, positions]
+    [model.narratives, inspect, positions, selectedId]
   );
   const edges = useMemo<Edge[]>(
     () =>
@@ -216,13 +191,22 @@ export const NarrativeGraph = memo(function NarrativeGraph({
         id: item.id,
         source: item.source,
         target: item.target,
-        label: edgeLabel(item.kind, t, item.label),
+        label: edgeLabel(
+          item.kind,
+          t,
+          item.kind === 'next' &&
+            item.label ===
+              model.narratives.find((node) => node.id === item.source)?.fields
+                .label?.[0]
+            ? undefined
+            : item.label
+        ),
         type: 'smoothstep',
-        animated: item.kind === 'body',
+        markerEnd: { type: MarkerType.ArrowClosed },
         className: 'edge-' + item.kind,
         labelStyle: {
           fill: '#54615b',
-          fontSize: 11,
+          fontSize: 13,
           fontWeight: 650
         },
         style: { strokeWidth: 1.8 }
@@ -232,6 +216,7 @@ export const NarrativeGraph = memo(function NarrativeGraph({
 
   return (
     <div
+      ref={canvas}
       className="graph-canvas"
       data-testid="narrative-graph"
       data-layout-engine={layoutStatus}
@@ -241,8 +226,7 @@ export const NarrativeGraph = memo(function NarrativeGraph({
         key={narrative.id + ':' + layoutStatus}
         nodes={nodes}
         edges={edges}
-        fitView
-        fitViewOptions={{ padding: 0.22, minZoom: fitViewMinZoom, maxZoom: 1.05 }}
+        onInit={focusEntry}
         minZoom={0.08}
         maxZoom={1.5}
         nodesDraggable={false}
@@ -255,14 +239,45 @@ export const NarrativeGraph = memo(function NarrativeGraph({
           size={1}
           variant={BackgroundVariant.Dots}
         />
-        <MiniMap
-          pannable
-          zoomable
-          nodeColor="#a9b9af"
-          maskColor="rgba(246, 248, 244, 0.82)"
-        />
+        {model.narratives.length > 8 ? (
+          <MiniMap
+            pannable
+            zoomable
+            nodeColor="#a9b9af"
+            maskColor="rgba(246, 248, 244, 0.82)"
+          />
+        ) : null}
         <Controls showInteractive={false} />
       </ReactFlow>
+      <div className="graph-reading-tools">
+        <button
+          type="button"
+          onClick={() => {
+            if (graph.current) focusEntry(graph.current);
+          }}
+        >
+          {t('graph.readable')}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void graph.current?.fitView({
+              padding: 0.15,
+              minZoom: 0.08,
+              maxZoom: 1
+            });
+          }}
+        >
+          {t('graph.fitAll')}
+        </button>
+      </div>
+      {selected ? (
+        <NarrativeNodeInspector
+          node={selected}
+          onClose={close}
+          onSelectSource={onSelectSource}
+        />
+      ) : null}
       {layoutStatus === 'loading' ? (
         <div className="graph-limit">{t('graph.optimizing')}</div>
       ) : null}

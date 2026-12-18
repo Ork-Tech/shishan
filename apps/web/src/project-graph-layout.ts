@@ -3,11 +3,11 @@ import type { ProjectNarrativeFlow } from '@shishan/protocol';
 import type { GraphPosition } from './graph-layout.js';
 
 export const PROJECT_NODE_WIDTH = 276;
-export const PROJECT_NODE_HEIGHT = 148;
+export const PROJECT_NODE_HEIGHT = 104;
 export type ProjectFlowDirection = 'LR' | 'TB';
 
 // @shishan function layout-project-flow
-// @summary Arrange one named project flow as a readable left-to-right story
+// @summary 为项目流程的标题卡片安排位置，宽屏横向阅读，窄屏纵向阅读；解释在预览或详情中展开。
 // @input bounded project narrative flow
 // @output stable node positions for the interactive overview
 export function layoutProjectFlow(
@@ -31,7 +31,12 @@ export function layoutProjectFlow(
     });
   }
   for (const edge of flow.edges) {
-    graph.setEdge(edge.source, edge.target);
+    const label = edge.label ?? '';
+    const labelWidth = Array.from(label).reduce(
+      (sum, character) => sum + (/[^\x00-\x7F]/.test(character) ? 13 : 7),
+      24
+    );
+    graph.setEdge(edge.source, edge.target, { width: labelWidth, height: 24 });
   }
   Dagre.layout(graph);
 

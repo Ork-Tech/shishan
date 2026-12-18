@@ -36,10 +36,15 @@ function pointAt(text: string, characterOffset: number): Parser.Point {
   const lines = prefix.split('\n');
   return {
     row: lines.length - 1,
-    column: Buffer.byteLength(lines.at(-1) ?? '')
+    column: (lines.at(-1) ?? '').length
   };
 }
 
+// @shishan function locate-text-change
+// @summary 比较修改前后的源码，找出一个覆盖变化的字符范围，供解析器复用旧语法树。
+// @input oldText 修改前的完整源码。
+// @input newText 修改后的完整源码。
+// @output UTF-16 单位的起止位置与行列；边界不拆开 emoji 等字符的代理项对。
 function calculateEdit(oldText: string, newText: string): Parser.Edit {
   let prefix = 0;
   const shortest = Math.min(oldText.length, newText.length);
@@ -75,13 +80,12 @@ function calculateEdit(oldText: string, newText: string): Parser.Edit {
     newSuffix += 1;
   }
 
-  const startIndex = Buffer.byteLength(oldText.slice(0, prefix));
+  // Node Tree-sitter uses JS UTF-16 code units for both indices and columns.
+  // Its native binding performs the byte conversion internally.
   return {
-    startIndex,
-    oldEndIndex:
-      startIndex + Buffer.byteLength(oldText.slice(prefix, oldSuffix)),
-    newEndIndex:
-      startIndex + Buffer.byteLength(newText.slice(prefix, newSuffix)),
+    startIndex: prefix,
+    oldEndIndex: oldSuffix,
+    newEndIndex: newSuffix,
     startPosition: pointAt(oldText, prefix),
     oldEndPosition: pointAt(oldText, oldSuffix),
     newEndPosition: pointAt(newText, newSuffix)

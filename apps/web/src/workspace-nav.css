@@ -1,0 +1,132 @@
+.workspace-nav {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(18px, 2.3vw, 34px);
+  flex: none;
+  height: 100%;
+  margin: 0 auto 0 14px;
+  padding-inline: 20px;
+  white-space: nowrap;
+}
+.workspace-nav a {
+  display: flex;
+  align-items: center;
+  position: relative;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: #62636b;
+}
+.workspace-nav a:hover {
+  color: #ae380e;
+}
+.workspace-nav a[aria-current='page'] {
+  color: #1d1e21;
+  font-weight: 650;
+}
+.workspace-nav a[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  inset: auto -2px -1px;
+  height: 2px;
+  background: #f15b28;
+}
+button.open-settings {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: none;
+  padding: 0;
+  border-radius: 8px;
+  color: #54555c;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.open-settings:hover,
+.open-settings:has(+ :popover-open) {
+  background: #f3f3f5;
+}
+#workspace-settings {
+  margin: 0;
+  position: fixed;
+  inset: calc(var(--bar, 56px) - 3px) 12px auto auto;
+  width: min(320px, calc(100vw - 24px));
+  background: white;
+  color: #242529;
+  border: 1px solid #e3e3e7;
+  padding: 16px;
+  border-radius: 12px;
+  box-shadow:
+    0 10px 35px #191a211a,
+    0 2px 5px #191a2108;
+  font-size: 14px;
+}
+#workspace-settings p {
+  margin: 8px 0 0;
+  color: #62636b;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.settings-line,
+#workspace-settings .language-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-line strong {
+  font-weight: 550;
+}
+.settings-line [role='group'] {
+  display: flex;
+  gap: 2px;
+  background: #eeeef0;
+  padding: 3px;
+  border-radius: 8px;
+}
+.settings-line button {
+  background: none;
+  border: 0;
+  padding: 5px 11px;
+  color: #595b62;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.settings-line button[aria-pressed='true'] {
+  background: white;
+  color: #242529;
+  box-shadow: 0 1px 3px #191a211c;
+}
+#workspace-settings .language-switcher {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #ececef;
+}
+@media (max-width: 760px) {
+  .workspace-nav {
+    margin: 0 auto;
+    padding: 0 4px;
+    gap: clamp(14px, 4vw, 22px);
+  }
+  .workspace-nav a {
+    font-size: 13px;
+  }
+  button.open-settings {
+    width: 32px;
+  }
+}
+@media (max-width: 420px) {
+  .workspace-nav {
+    gap: clamp(10px, 4vw, 16px);
+    padding: 0;
+  }
+  .workspace-nav a {
+    font-size: 13px;
+  }
+  button.open-settings {
+    width: 28px;
+  }
+}

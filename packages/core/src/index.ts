@@ -5,3 +5,4 @@ export * from './language.js';
 export * from './parser-engine.js';
 export * from './project-index.js';
 export * from './project-narrative.js';
+export * from './architecture.js';

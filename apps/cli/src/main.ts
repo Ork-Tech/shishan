@@ -97,6 +97,7 @@ function help(): string {
     '',
     'Usage:',
     '  shishan init [root]',
+    '  shishan mcp [root] [--port 4173]',
     '  shishan scan [root] [--json] [--base HEAD]',
     '  shishan check [root] [--strict] [--base HEAD]',
     '  shishan export [root] [--out path] [--base HEAD]',
@@ -411,6 +412,15 @@ async function main(): Promise<void> {
     case 'export-site':
       await exportSite(arguments_);
       break;
+    case 'mcp': {
+      const port = Number(arguments_.flags.get('port') ?? 4173);
+      if (arguments_.flags.get('port') === true || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw Error('--port requires the local Web server port.');
+      }
+      const { serveMcp } = await import('./mcp.js');
+      await serveMcp(arguments_.root, port);
+      break;
+    }
     case 'serve':
       await serve(arguments_);
       break;

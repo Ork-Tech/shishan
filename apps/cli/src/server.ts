@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { relative, resolve, sep } from 'node:path';
+import { compareArchitecture, describeWorkspace } from './architecture.js';
 import fastifyStatic from '@fastify/static';
 import {
   PROJECT_NARRATIVE_FILE,
@@ -77,9 +78,10 @@ function eventPayload(event: string, value: unknown): string {
 }
 
 // @shishan function create-shishan-server
-// @summary Start a loopback-only narrative API with file-level live updates
-// @input project, network, Web asset, watcher, and Git freshness options
-// @output controllable local server and incremental project index
+// @summary 为本地阅读页面提供项目索引、按需架构分析、Git 对比和源码接口。文件监听会把索引变化送达页面。
+// @input options 要分析的仓库，以及监听地址、页面资源和叙事过期检查设置。
+// @output 可启动、更新和关闭的本地服务；调用 start 后才监听网络端口。
+// @effect 初次分析仓库；默认监听后续文件变化，只允许本机地址访问。
 export async function createShiShanServer(
   options: ServerOptions
 ): Promise<ShiShanServer> {
@@ -150,6 +152,24 @@ export async function createShiShanServer(
   }));
 
   app.get('/api/project', async () => index.snapshot());
+
+  app.get('/api/architecture', async (_request, reply) => {
+    reply.header('cache-control', 'no-store');
+    return describeWorkspace(root);
+  });
+
+  app.get('/api/compare', async (request, reply) => {
+    const { left, right } = request.query as { left?: unknown; right?: unknown };
+    reply.header('cache-control', 'no-store');
+    if (typeof left !== 'string' || (right !== undefined && typeof right !== 'string')) {
+      return reply.code(400).send({error: 'Provide left and an optional right revision.'});
+    }
+    try {
+      return await compareArchitecture(root, left, right);
+    } catch {
+      return reply.code(400).send({error: 'Could not compare the selected local revisions.'});
+    }
+  });
 
   app.get('/api/source', async (request, reply) => {
     const query = request.query as { path?: string };
@@ -226,7 +246,15 @@ export async function createShiShanServer(
     );
   }
 
+  // @shishan function send-analysis-update
+  // @label 发送变化后的说明
+  // @summary 将发生变化的分析结果发送给已连接的页面；没有文件或项目总览变化时不发送消息。
+  // @input patch 本次分析产生的文件变更和项目总览变更。
+  // @effect 向当前连接的每个页面写入同一条更新消息。
   const broadcast = (patch: ProjectPatch): void => {
+    // @shishan branch skip-empty-update
+    // @label 没有变化就结束
+    // @summary 文件和项目总览都没有变化时结束，页面无需重新合入同样的结果。
     if (
       !patch.projectNarrativeChanged &&
       patch.upsertFiles.length === 0 &&
@@ -234,26 +262,53 @@ export async function createShiShanServer(
     ) {
       return;
     }
+    // @shishan call validate-update
+    // @label 校验要发送的数据
+    // @summary 发送前校验更新的数据结构，避免把不符合协议的结果交给页面。
+    // @target assertProtocolPayload
+    // @note 结构校验不证明自然语言说明正确，也不保证消息已经被页面接收。
     assertProtocolPayload(patch);
     const payload = eventPayload('patch', patch);
+    // @shishan loop notify-open-pages
+    // @label 通知每个已打开页面
+    // @summary 把更新写给每个已连接的页面，所有当前连接处理完后结束。
     for (const client of clients) {
       client.write(payload);
     }
   };
 
+  // @shishan function analyze-and-notify
+  // @summary 等待这批文件完成分析，再把结果发送给页面并返回给调用者。
+  // @input paths 本次新增、修改或删除的文件路径。
+  // @output 本次分析的变更结果。
+  // @effect 更新仓库的分析记录，并尝试通知当前连接的页面。
   const update = async (paths: readonly string[]): Promise<ProjectPatch> => {
     const patch = await index.updatePaths(paths);
     broadcast(patch);
     return patch;
   };
 
+  // @shishan function queue-saved-files
+  // @label 按批次排队分析
+  // @summary 将已经收集的文件变化排入分析队列，等前一批处理结束后再分析这一批。
+  // @effect 清空本批待处理路径，并把后续分析接到现有队列。
+  // @note 此函数安排工作后立即返回，不代表分析已经完成。
   const flush = (): void => {
     batchTimer = undefined;
+    // @shishan detail separate-update-batches
+    // @summary 先保存本批路径再清空集合，让之后到达的保存事件进入下一批，不混入已经排队的任务。
+    // @covers statements=2
     const paths = [...pending];
     pending.clear();
+    // @shishan branch skip-empty-batch
+    // @label 没有待分析文件就结束
+    // @summary 没有待分析文件时直接结束，不向队列添加空任务。
     if (paths.length === 0) {
       return;
     }
+    // @shishan step append-analysis-task
+    // @label 等上一批结束再分析本批
+    // @summary 等上一批结束后分析本批文件；任务失败时记录错误，使后续批次仍能继续排队。
     updateQueue = updateQueue
       .then(async () => {
         await update(paths);
@@ -263,6 +318,11 @@ export async function createShiShanServer(
       });
   };
 
+  // @shishan function collect-file-change
+  // @label 收集短时间内的文件变化
+  // @summary 收集新增、修改或删除的文件路径，等最近一次事件后的 75 毫秒再将这批变化排入分析队列。
+  // @input path 文件监听器报告的变化路径。
+  // @effect 同一路径在一批中只保留一次；连续事件会重新开始等待计时。
   const schedule = (path: string): void => {
     pending.add(path);
     if (batchTimer) {

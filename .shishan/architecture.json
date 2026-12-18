@@ -1,0 +1,155 @@
+{
+  "summary": "ShiShan 在本机读取源码。Core 把文件解析成函数和步骤，CLI 把索引和后续变化发给 Web。读者从项目流程进入函数，按需核对源码。三端通过 Protocol 约定数据格式。",
+  "modules": {
+    "packages/protocol": {
+      "name": "Protocol",
+      "description": "定义源码位置、函数、流程和增量更新的数据结构，校验跨模块传输的内容。",
+      "sections": {
+        "架构与范围": [
+          "src/architecture.ts",
+          "src/structure.ts",
+          "src/structure.test.ts"
+        ],
+        "数据与校验": [
+          "src/types.ts",
+          "src/schema.ts",
+          "src/schema.test.ts",
+          "src/index.ts"
+        ],
+        "注释协议": [
+          "src/annotation.ts",
+          "src/annotation.test.ts"
+        ]
+      }
+    },
+    "packages/core": {
+      "name": "Core",
+      "description": "用 Tree-sitter 解析源码，建立函数索引、项目流程和模块依赖。文件变化时复用已有分析。",
+      "sections": {
+        "项目索引": [
+          "src/project-index.ts",
+          "src/project-index.test.ts",
+          "src/config.ts",
+          "src/index.ts"
+        ],
+        "语法分析": [
+          "src/analyzer.ts",
+          "src/parser-engine.ts",
+          "src/language.ts",
+          "src/comments.ts",
+          "src/unicode.test.ts"
+        ],
+        "架构分析": [
+          "src/architecture.ts"
+        ],
+        "项目流程": [
+          "src/project-narrative.ts",
+          "src/project-narrative.test.ts",
+          "src/narrative-demo.test.ts",
+          "src/freshness.ts",
+          "src/freshness.test.ts"
+        ]
+      }
+    },
+    "apps/cli": {
+      "name": "CLI",
+      "description": "启动本地服务，合并文件变化，向 Web 发送更新。Git 对比和 MCP 工具也从这里调用分析能力。",
+      "sections": {
+        "本地服务": [
+          "src/server.ts",
+          "src/server.test.ts",
+          "src/main.ts",
+          "src/main.test.ts"
+        ],
+        "架构与 MCP": [
+          "src/architecture.ts",
+          "src/architecture.test.ts",
+          "src/mcp.ts"
+        ],
+        "静态导出": [
+          "src/static-export.ts",
+          "src/static-export.test.ts"
+        ],
+        "注释计划": [
+          "src/annotation-plan.ts",
+          "src/annotation-plan.test.ts"
+        ]
+      }
+    },
+    "apps/web": {
+      "name": "Web",
+      "description": "呈现项目架构、流程、函数与源码。读者在这里对比版本并核对计划范围。",
+      "sections": {
+        "架构与变更": [
+          "src/ArchitectureView.tsx",
+          "src/ModuleDiagram.tsx",
+          "src/ModuleStructure.tsx",
+          "src/architecture.css"
+        ],
+        "流程阅读": [
+          "src/FlowReader.tsx",
+          "src/FlowReader.test.tsx",
+          "src/reader.css",
+          "src/ProjectNodeInspector.tsx",
+          "src/NarrativeNodeInspector.tsx",
+          "src/SourcePanel.tsx",
+          "src/editor-link.ts",
+          "src/editor-link.test.ts",
+          "src/narrative-levels.ts",
+          "src/narrative-levels.test.ts"
+        ],
+        "关系图": [
+          "src/NarrativeGraph.tsx",
+          "src/ProjectNarrativeGraph.tsx",
+          "src/GraphCard.tsx",
+          "src/graph-layout.ts",
+          "src/graph-layout.test.ts",
+          "src/elk-layout.ts",
+          "src/graph-reading.ts",
+          "src/graph-reading.test.tsx",
+          "src/project-graph-layout.ts",
+          "src/project-graph-layout.test.ts",
+          "src/layout-budget.ts",
+          "src/layout-budget.test.ts"
+        ],
+        "应用与导航": [
+          "src/main.tsx",
+          "src/App.tsx",
+          "src/WorkspaceNav.tsx",
+          "src/workspace-nav.css",
+          "src/WorkspaceNav.test.tsx",
+          "src/styles.css",
+          "src/i18n.tsx",
+          "src/i18n.test.ts"
+        ],
+        "项目数据": [
+          "src/static-data.ts",
+          "src/store.ts",
+          "src/store.test.ts",
+          "src/update-summary.ts",
+          "src/update-summary.test.ts"
+        ]
+      }
+    },
+    "apps/vscode": {
+      "name": "VS Code",
+      "description": "旧版编辑器入口，保留 0.3.0。侧栏读取已有项目说明并定位源码。"
+    },
+    "design": {
+      "name": "Design",
+      "description": "离线交互样稿共用 Web 阅读组件，用独立数据试验布局和版本交互。"
+    },
+    "src": {
+      "name": "Legacy",
+      "description": "早期的代码折叠实现。"
+    },
+    "scripts": {
+      "name": "Scripts",
+      "description": "运行增量分析基准和早期代码折叠的冒烟测试。"
+    },
+    "fixtures": {
+      "name": "Fixtures",
+      "description": "用于核对多语言解析、源码位置和增量更新的示例。"
+    }
+  }
+}

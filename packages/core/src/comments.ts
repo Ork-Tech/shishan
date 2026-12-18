@@ -77,6 +77,10 @@ function collectCommentNodes(root: Parser.SyntaxNode): Parser.SyntaxNode[] {
   return comments.sort((left, right) => left.startIndex - right.startIndex);
 }
 
+// @shishan function locate-source-comments
+// @summary 从语法树中提取注释文字和源码位置，供后续把说明绑定到紧随其后的代码。
+// @input root 当前文件的语法树根节点。
+// @output 按源码顺序排列的注释片段，位置使用 Node 解析器的 UTF-16 字符单位。
 export function extractCommentTokens(
   root: Parser.SyntaxNode,
   path: string
@@ -84,25 +88,28 @@ export function extractCommentTokens(
   const tokens: CommentToken[] = [];
 
   for (const node of collectCommentNodes(root)) {
-    const lines = node.text.split(/\r?\n/);
-    let byteOffset = node.startIndex;
+    const lines = node.text.split('\n');
+    let offset = node.startIndex;
     for (let index = 0; index < lines.length; index += 1) {
-      const rawLine = lines[index] ?? '';
+      const lineWithReturn = lines[index] ?? '';
+      const rawLine = lineWithReturn.replace(/\r$/, '');
       const stripped = stripLineComment(rawLine);
       const line = node.startPosition.row + index;
       const baseColumn = index === 0 ? node.startPosition.column : 0;
       const column = baseColumn + stripped.contentColumn;
-      const lineBytes = Buffer.byteLength(rawLine);
+      // The Node binding reports UTF-16 offsets, like JS string.slice, not
+      // UTF-8 byte offsets. Counting bytes can skip the target after Chinese.
       tokens.push({
         key: path + ':' + node.startIndex + ':' + index,
         text: stripped.text,
         prefix: stripped.prefix,
         indent: node.startPosition.column,
-        startOffset: byteOffset,
-        endOffset: byteOffset + lineBytes,
+        startOffset: offset,
+        endOffset: offset + rawLine.length,
         range: sourceRange(path, line, column, stripped.text)
       });
-      byteOffset += lineBytes + 1;
+      // Keep the CR in the offset advance so CRLF counts as two code units.
+      offset += lineWithReturn.length + 1;
     }
   }
 

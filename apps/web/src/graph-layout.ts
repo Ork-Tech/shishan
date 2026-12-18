@@ -4,7 +4,7 @@ import type { NarrativeEdge, NarrativeNode } from '@shishan/protocol';
 export const LARGE_GRAPH_THRESHOLD = 80;
 export const MAX_GRAPH_NODES = 600;
 export const GRAPH_NODE_WIDTH = 286;
-export const GRAPH_NODE_HEIGHT = 176;
+export const GRAPH_NODE_HEIGHT = 104;
 
 export interface GraphPosition {
   x: number;

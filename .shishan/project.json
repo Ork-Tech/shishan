@@ -1,59 +1,65 @@
 {
   "schemaVersion": "shishan/project-v1",
-  "title": "ShiShan narrative system",
-  "summary": "Turn structured natural-language annotations and an explicit project story into browsable code narratives for the Web and VS Code.",
+  "title": "ShiShan · 读懂代码",
+  "summary": "从「架构」查看模块依赖、分支差异和计划范围。沿项目流程追踪保存文件后页面怎样刷新。「规划预览」介绍按版本阅读函数的设计。",
   "entryFlow": "code-narrative-pipeline",
   "flows": [
     {
       "id": "code-narrative-pipeline",
-      "title": "Code narrative pipeline",
-      "summary": "Follow a source annotation from syntax-aware analysis to a live function-level narrative in the browser.",
+      "title": "保存代码后，说明怎样更新到页面",
+      "summary": "本地服务合并连续保存的文件，按批次更新索引。页面收到变化后，就能从说明跳到对应的源码。",
       "nodes": [
         {
           "id": "annotated-source",
           "kind": "entry",
-          "label": "Annotated source code",
-          "summary": "Developers or AI agents place structured @shishan comments beside the behavior they explain.",
+          "label": "保存代码或说明",
+          "summary": "开发者或 AI 保存文件。本地服务收到文件变化后，重新读取代码和已有说明。"
+        },
+        {
+          "id": "collect-changes",
+          "kind": "process",
+          "label": "合并连续保存事件",
+          "summary": "每次保存都会重新计时。最后一次保存 75 毫秒后，监听器把这批文件交给分析队列，同一路径只保留一次。",
           "source": {
-            "path": "packages/core/src/analyzer.ts",
-            "symbol": "analyzeTree"
+            "path": "apps/cli/src/server.ts",
+            "symbol": "schedule"
           }
         },
         {
-          "id": "syntax-analysis",
+          "id": "queue-analysis",
           "kind": "process",
-          "label": "Analyze syntax and comments",
-          "summary": "Tree-sitter binds narrative comments to functions, branches, loops, calls, errors, and fine-grained details.",
+          "label": "按批次排队分析",
+          "summary": "先复制这批文件的路径，再清空集合。等上一批分析结束后处理这一批。期间新保存的文件进入下一批。",
           "source": {
-            "path": "packages/core/src/analyzer.ts",
-            "symbol": "analyzeTree"
+            "path": "apps/cli/src/server.ts",
+            "symbol": "flush"
           }
         },
         {
           "id": "incremental-index",
           "kind": "process",
-          "label": "Update the project index",
-          "summary": "Only changed files are parsed while stable analyses are reused and project coverage is recalculated.",
+          "label": "更新受影响文件的说明",
+          "summary": "重新分析有改动的文件，移除已删除的记录，复用其余结果。文件过大或读取失败时，索引会记录原因。",
           "source": {
             "path": "packages/core/src/project-index.ts",
-            "symbol": "updatePaths"
+            "symbol": "#updatePaths"
           }
         },
         {
           "id": "live-server",
           "kind": "process",
-          "label": "Publish snapshot and patches",
-          "summary": "The local server exposes the current snapshot and broadcasts bounded incremental changes.",
+          "label": "把变化送到已打开的页面",
+          "summary": "本地服务把变化的文件记录和项目流程发给已连接的页面。内容相同时跳过这次发送。",
           "source": {
             "path": "apps/cli/src/server.ts",
-            "symbol": "createShiShanServer"
+            "symbol": "broadcast"
           }
         },
         {
           "id": "browser-store",
           "kind": "process",
-          "label": "Apply live state",
-          "summary": "The Web client initializes from a snapshot and merges later project or file patches.",
+          "label": "页面合入新版本",
+          "summary": "页面只接收更新的版本。先移除已删除的文件，再合入变化的记录，保留其余文件的阅读数据。",
           "source": {
             "path": "apps/web/src/store.ts",
             "symbol": "applyProjectPatch"
@@ -62,25 +68,35 @@
         {
           "id": "function-story",
           "kind": "output",
-          "label": "Explore function stories",
-          "summary": "Users inspect a function flow, its nested narrative steps, and the exact source lines behind each explanation.",
+          "label": "选择说明，核对源码",
+          "summary": "选择函数、步骤或实现细节，页面会高亮对应的源码行。静态站点可以在导出时一并打包源码。",
           "source": {
-            "path": "apps/web/src/App.tsx"
+            "path": "apps/web/src/SourcePanel.tsx",
+            "symbol": "SourcePanel"
           }
         }
       ],
       "edges": [
         {
-          "id": "source-to-analysis",
+          "id": "source-to-collection",
           "source": "annotated-source",
-          "target": "syntax-analysis",
-          "kind": "next"
+          "target": "collect-changes",
+          "kind": "next",
+          "label": "监听器收到变化"
         },
         {
-          "id": "analysis-to-index",
-          "source": "syntax-analysis",
+          "id": "collection-to-queue",
+          "source": "collect-changes",
+          "target": "queue-analysis",
+          "kind": "next",
+          "label": "等待计时结束"
+        },
+        {
+          "id": "queue-to-index",
+          "source": "queue-analysis",
           "target": "incremental-index",
-          "kind": "data"
+          "kind": "calls",
+          "label": "经 update / updatePaths 调用"
         },
         {
           "id": "index-to-server",
@@ -98,26 +114,144 @@
           "id": "store-to-function-story",
           "source": "browser-store",
           "target": "function-story",
+          "kind": "next",
+          "label": "用户选择一处说明"
+        }
+      ]
+    },
+    {
+      "id": "planned-version-map",
+      "title": "规划预览 · 更新与对比",
+      "summary": "下一版设计。读者选择版本后按需更新，也可以把两个提交放在一起看。",
+      "nodes": [
+        {
+          "id": "select-version",
+          "kind": "entry",
+          "label": "选择版本，点击更新",
+          "summary": "读者在 Web 里选择本地工作区或 Git 提交。选择分支时，先记下它指向的具体提交。两侧可以分别更新。"
+        },
+        {
+          "id": "check-snapshot",
+          "kind": "decision",
+          "label": "有可用快照吗？",
+          "summary": "检查当前一侧有没有同一仓库、分析规则兼容的旧结果。有就用它找变化，首次打开或无法复用时从源码开始。"
+        },
+        {
+          "id": "scan-source",
+          "kind": "process",
+          "label": "从源码提取文件和函数",
+          "summary": "扫描支持的源码，记录函数在哪个文件、属于哪个作用域、覆盖哪些语句。仓库没有专用注释也能开始阅读。"
+        },
+        {
+          "id": "update-changes",
+          "kind": "process",
+          "label": "找出变更，复用未变部分",
+          "summary": "例如左侧从 A1 切换到 A2，检查两版间新增、修改和删除的代码，更新关联节点。右侧仍停留在 B1。"
+        },
+        {
+          "id": "build-code-graph",
+          "kind": "process",
+          "label": "按版本保存代码关系图",
+          "summary": "记录文件、函数和能确认的引用关系。有项目说明时把步骤关联到对应函数。每份图保留自己的版本和源码位置。"
+        },
+        {
+          "id": "browse-tree",
+          "kind": "output",
+          "label": "展开项目树，查看源码",
+          "summary": "沿目录和文件找到函数，也可以从已有项目流程进入同一个函数。点击源码时打开所选版本的实现。"
+        },
+        {
+          "id": "compare-versions",
+          "kind": "output",
+          "label": "并排核对同一函数",
+          "summary": "两侧各显示一份提交。若共同起点等待 75 毫秒，甲改到 150 毫秒，乙改到 50 毫秒，读者可以同时看到各自的改动。不能确定对应关系的函数标为待匹配。"
+        },
+        {
+          "id": "explain-selection",
+          "kind": "output",
+          "label": "按需请求 AI 解释",
+          "summary": "用户选中节点并请求解释后，AI 在后台根据该版源码和差异生成说明。读者可以继续查看结构。迟到的解释只保存在原版本下。"
+        }
+      ],
+      "edges": [
+        {
+          "id": "check-selected-version",
+          "source": "select-version",
+          "target": "check-snapshot",
           "kind": "next"
+        },
+        {
+          "id": "first-scan",
+          "source": "check-snapshot",
+          "target": "scan-source",
+          "kind": "false",
+          "label": "没有"
+        },
+        {
+          "id": "reuse-snapshot",
+          "source": "check-snapshot",
+          "target": "update-changes",
+          "kind": "true",
+          "label": "有"
+        },
+        {
+          "id": "initial-graph",
+          "source": "scan-source",
+          "target": "build-code-graph",
+          "kind": "next"
+        },
+        {
+          "id": "updated-graph",
+          "source": "update-changes",
+          "target": "build-code-graph",
+          "kind": "next"
+        },
+        {
+          "id": "read-one",
+          "source": "build-code-graph",
+          "target": "browse-tree",
+          "kind": "next",
+          "label": "一个版本"
+        },
+        {
+          "id": "read-two",
+          "source": "build-code-graph",
+          "target": "compare-versions",
+          "kind": "next",
+          "label": "两个提交"
+        },
+        {
+          "id": "explain-function",
+          "source": "browse-tree",
+          "target": "explain-selection",
+          "kind": "next",
+          "label": "可选"
+        },
+        {
+          "id": "explain-diff",
+          "source": "compare-versions",
+          "target": "explain-selection",
+          "kind": "next",
+          "label": "可选"
         }
       ]
     },
     {
       "id": "project-overview-delivery",
-      "title": "Project overview delivery",
-      "summary": "Follow the explicit whole-project story from its checked-in manifest to both visual interfaces and source navigation.",
+      "title": "Web 和旧版插件怎样读取项目说明",
+      "summary": "作者在仓库里维护少量重要流程。工具检查流程关系和源码位置，供 Web 与已停止更新的 VS Code 插件分别读取。两条路径可以独立使用。",
       "nodes": [
         {
           "id": "project-manifest",
           "kind": "entry",
-          "label": "Project narrative manifest",
-          "summary": "Maintainers define a small set of intentional cross-file flows instead of deriving a noisy graph from every file."
+          "label": "作者维护项目流程",
+          "summary": "作者在项目清单里写下关键步骤和它们的关系，也可以为每一步指定源码文件和函数。"
         },
         {
           "id": "manifest-validation",
           "kind": "process",
-          "label": "Validate and bind sources",
-          "summary": "The core validates schema and topology, rejects unsafe paths, and resolves nodes to real files and symbols.",
+          "label": "检查流程与源码位置",
+          "summary": "检查清单格式、节点连线和文件路径，再定位指定函数。如果文件或函数已经改名，诊断里会列出对应的引用。",
           "source": {
             "path": "packages/core/src/project-narrative.ts",
             "symbol": "loadProjectNarrative"
@@ -126,8 +260,8 @@
         {
           "id": "project-snapshot",
           "kind": "process",
-          "label": "Attach story to project state",
-          "summary": "The project index carries the validated overview and its diagnostics in snapshots and live patches.",
+          "label": "汇总完整分析结果",
+          "summary": "把项目流程、诊断和各文件的分析记录汇总为一份完整结果，供读取页面或导出工具使用。",
           "source": {
             "path": "packages/core/src/project-index.ts",
             "symbol": "snapshot"
@@ -136,8 +270,8 @@
         {
           "id": "web-overview",
           "kind": "output",
-          "label": "Web Overview",
-          "summary": "The default browser tab renders each named flow as a Mermaid-like directed graph with readable narrative cards and bilingual UI.",
+          "label": "在 Web 阅读整体流程",
+          "summary": "沿连线阅读项目的分支和调用，点击节点查看对应步骤。",
           "source": {
             "path": "apps/web/src/ProjectNarrativeGraph.tsx",
             "symbol": "ProjectNarrativeGraph"
@@ -146,8 +280,8 @@
         {
           "id": "web-node-drilldown",
           "kind": "output",
-          "label": "Progressive node details",
-          "summary": "A selected project node opens overview, nested function flow, and implementation-detail levels without duplicating narrative data.",
+          "label": "按内容深度展开节点",
+          "summary": "点开节点就能看到它在流程里的作用。绑定了函数的节点还可以查看已有的函数步骤、实现细节和源码。",
           "source": {
             "path": "apps/web/src/ProjectNodeInspector.tsx",
             "symbol": "ProjectNodeInspector"
@@ -156,8 +290,8 @@
         {
           "id": "vscode-sidebar",
           "kind": "output",
-          "label": "VS Code embedded preview",
-          "summary": "The installed extension renders card nodes and their progressive levels beside a compact outline, without requiring a browser.",
+          "label": "在 VS Code 阅读节点",
+          "summary": "扩展在编辑器侧栏提供项目卡片和大纲，按需读取函数说明。阅读项目说明不要求另开浏览器。",
           "source": {
             "path": "apps/vscode/src/extension.ts",
             "symbol": "activate"
@@ -166,8 +300,8 @@
         {
           "id": "source-drilldown",
           "kind": "output",
-          "label": "Jump to implementation",
-          "summary": "Selecting a project node opens its bound symbol or source range, connecting the overview to implementation details.",
+          "label": "回到编辑器核对实现",
+          "summary": "根据节点绑定的位置打开当前工作区中的源码，让用户从自然语言说明回到对应实现。越出工作区的路径会被拒绝。",
           "source": {
             "path": "apps/vscode/src/extension.ts",
             "symbol": "openProjectSource"
@@ -204,21 +338,21 @@
           "source": "web-overview",
           "target": "web-node-drilldown",
           "kind": "calls",
-          "label": "Open details"
+          "label": "用户打开详情"
         },
         {
           "id": "drilldown-to-source",
           "source": "web-node-drilldown",
           "target": "source-drilldown",
           "kind": "calls",
-          "label": "Open source"
+          "label": "用户在 VS Code 中打开"
         },
         {
           "id": "sidebar-to-source",
           "source": "vscode-sidebar",
           "target": "source-drilldown",
           "kind": "calls",
-          "label": "Open source"
+          "label": "用户打开源码"
         }
       ]
     }

@@ -5,6 +5,7 @@ export default defineConfig({
     include: [
       'packages/**/*.test.ts',
       'apps/**/*.test.ts',
+      'apps/**/*.test.tsx',
       'tests/**/*.test.ts'
     ],
     testTimeout: 15_000,
