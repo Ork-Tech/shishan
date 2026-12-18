@@ -1,170 +1,153 @@
-# <img src="apps/web/public/shishan.png" width="52" alt="" /> ShiShan
+<h1 align="center"><img src="apps/web/public/shishan.png" width="48" alt="" align="absmiddle" /> ShiShan</h1>
 
-**接手一座「屎山」，从哪里开始读？**
+<p align="center">在本地查看模块依赖，沿流程读到源码，用 Git 对比找出变动的函数。</p>
 
-ShiShan 是一个本地代码阅读工具，名字取自「屎山代码」。接手一个改过很多轮的项目，往往要从一个具体问题查起。比如，保存文件后，页面为什么比以前更新得慢了？沿着项目流程找到负责等待的函数，就知道该去哪里核对这段逻辑。
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> / <a href="#快速体验">快速体验</a> · <a href="#接入-mcp">MCP</a>
+</p>
 
-**下一版的目标是选一个版本读项目，选两个版本看变化。** 开发者照常写代码。读者在本地 Web 页面点「更新」，ShiShan 才整理这次要看的代码。仓库无需预先补写专用注释。
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/images/compare-mobile-zh.png">
+  <img src="docs/images/compare-zh.png" alt="Git 对比中选中 Web，右侧展开「项目数据」，显示新增函数 updatePathSummary" width="100%">
+</picture>
 
-[当前版本怎么用](#快速体验) · [架构与 MCP](docs/architecture-review.md) · [交互样稿](design/README.md#试用双版本样稿) · [双版本示例](docs/versioned-code-map.md) · [产品优先级](docs/PRD.md) · [里程碑](docs/IMPLEMENTATION_PLAN.md)
-
-## 从架构看影响范围
-
-本地 Web 默认打开「架构」。点一个模块，查看它的子模块、引用和相关流程。右上角「设置」可切换到三层，继续展开子目录和文件里的命名函数。
-
-- **阅读**　从 CLI 点「合并连续保存事件」，直接进入对应步骤。点路径中的 `apps/cli` 定位到模块。顶部切换页面时各自保留选择，浏览器后退可回到之前的位置。
-- **Git 对比**　选两个分支或提交，右侧留空可对照工作区。[试读一次增量](http://127.0.0.1:4173/?lang=zh-CN&view=compare&left=6f85fb5&right=355245b&module=apps%2Fweb)。Web 的「项目数据」新增了 2 个文件，另有 4 个文件被修改，顶层模块保持不变。
-- **改动计划**　动手前列出预计修改的文件和依赖，查看直接涉及的模块和需要复核的使用方。改完后点「核对工作区」，检查哪些路径还没涉及、哪些改动超出了计划。进度条表示有差异的计划路径占比。
-- **接入 AI**　通过[本地 MCP 服务](docs/architecture-review.md#接入本地-mcp-客户端)，让 AI 根据任务先给出架构改动建议，完成后按原来的起始提交核对。
-
-## 下一版的阅读流程
-
-下图是按版本阅读的目标流程。现有对比页可以追踪模块、文件和命名函数的增删改。逐函数并排阅读、持久化快照和按需解释仍在规划中。
-
-```mermaid
-flowchart TB
-  pick["选择版本，点击更新"] --> cache{"有可用快照吗？"}
-  cache -->|没有| scan["从源码提取文件和函数"]
-  cache -->|有| diff["找出变更，复用未变部分"]
-  scan --> codeMap["按版本保存代码关系图"]
-  diff --> codeMap
-  codeMap -->|一个版本| tree["展开项目树，查看源码"]
-  codeMap -->|两个提交| pair["并排核对同一函数"]
-  tree -.-> explain["按需请求 AI 解释"]
-  pair -.-> explain
-  classDef primary fill:#224c3c,stroke:#224c3c,color:#ffffff
-  classDef plain fill:#f5f8f5,stroke:#91a79a,color:#1f342b
-  classDef choice fill:#e3f1ea,stroke:#59816f,color:#183d2e
-  classDef optional fill:#fff6e4,stroke:#b89554,color:#60401a
-  class pick,codeMap primary
-  class scan,diff plain
-  class cache,tree,pair choice
-  class explain optional
-```
-
-快照保存某一版代码的分析结果。代码关系图（Code Graph）记录文件、函数和能确认的引用关系，页面按树展开这些内容。同一函数可以从不同流程进入。虚线表示可选操作，读者随时可以直接核对源码。
-
-假设两个人都改了 [`schedule`](apps/cli/src/server.ts) 里合并连续保存事件的等待时间。对比页会把同一个函数对齐，并标出两边各自相对共同起点的变化。
-
-| 共同起点 | 左侧 · 甲的 A1 | 右侧 · 乙的 B1 |
-| --- | --- | --- |
-| 等待 75 毫秒 | 等待 150 毫秒，增加 75 毫秒 | 等待 50 毫秒，减少 25 毫秒 |
-
-甲后来提交 A2，读者可以只更新左侧。右侧仍停在 B1，迟到的 A1 解释也只保存在 A1 下。这样两个人即使在不同时间工作，也能回到同一对提交讨论。
-
-## 产品优先级与里程碑
-
-| 优先级 | 阶段 | 用户能完成的事 |
-| --- | --- | --- |
-| P0 | 4A · 当前任务 | 查看全局依赖，从模块进入文件、函数和源码 |
-| P0 | 4B | 点「更新」读取指定提交，复用未变结果，保留上次可读版本 |
-| P0 | 4C | 对比两条开发历史，核对计划范围，并排定位函数，单独更新一侧 |
-| P1 | 4D | 按需让 AI 解释选中的函数或差异，回看该版本的原始解释 |
-| P2 | 4E | 把选定版本和说明交给同事离线复核 |
-
-Phase 4 已提供多层架构、Git 对比与计划复核。Web 是主入口，CLI 继续提供本地分析服务。VS Code 插件保留 0.3.0，停止更新。各阶段的验收用例见[实施计划](docs/IMPLEMENTATION_PLAN.md)。
+[这次提交](https://github.com/Ork-Tech/shishan/commit/355245b2aa1369c48b49514eff0779454abbb4f2)没有增删顶层模块。Web 内部新增了 2 个文件，修改了 4 个。在「项目数据」里展开 `update-summary.ts`，就能看到新增的 `updatePathSummary`。
 
 ## 快速体验
 
-当前版本支持 Linux 和 Node.js 24。首次在仓库根目录运行以下命令。
+在装有 Git 和 Node.js 24 的 Linux 环境中，拉取包含新版 Web 界面和示例提交的分支。
 
 ```bash
+git clone --branch codex/shishan-phase-3b https://github.com/Ork-Tech/shishan.git
+cd shishan
 npm ci
 npm run build:packages
 npm run build:web
 node apps/cli/dist/main.js serve .
 ```
 
-打开[项目架构](http://127.0.0.1:4173/?lang=zh-CN&view=architecture)了解整个仓库，或在[阅读页](http://127.0.0.1:4173/?lang=zh-CN&view=reader)选一条流程。
+打开[本地架构图](http://127.0.0.1:4173/?lang=zh-CN&view=architecture)。要读自己的仓库，把最后一行的 `.` 换成项目路径。架构图直接从源码生成，无需预先写注释或配置 AI。
 
-- **看当前实现**　打开「保存代码后，说明怎样更新到页面」，选「合并连续保存事件」→「打开源码」，核对 75 毫秒的等待时间。再选「按批次排队分析」→「实现细节」，点击说明，查看为什么要先复制路径再清空集合。
-- **看下一版设计**　选择「规划预览 · 更新与对比」。点击节点可以读设计说明。这些节点暂时没有可跳转的实现。
+支持 Python、C++、TypeScript、JavaScript，以及 TSX 和 JSX。默认展示模块和子模块。在右上角选 **设置 → 3 层**，可以继续展开子目录和命名函数。
 
-单线流程按连线顺序列出，点击标题就地展开。用 ↑ 和 ↓ 移动，按 Esc 收起。点「关系图」可以看连线，含分支的流程默认进图。打开图中节点后，点「来自」或「前往」旁的标题可继续跳转。左上角可以收起目录，点项目名查看统计。
+## 用 ShiShan 读这个仓库
 
-[双版本交互样稿](design/README.md#试用双版本样稿)可离线试用。它从本仓库摘出六段代码，用示例版本演示独立换版和左右交换。要比较任意本地分支，请用顶部的「Git 对比」。
+**保存文件后，页面为什么要等一下才更新？**
 
-当前解析器能索引 Python、C++、TypeScript、JavaScript 及 TSX、JSX 中的命名函数。Web 函数列表目前只收录有叙事的文件，项目流程来自 [`.shishan/project.json`](.shishan/project.json)。代码保存后，本地服务自动更新已有分析和绑定，说明文字仍由作者维护。
-
-当前的 Git `--base` 用于检查说明是否可能过期。默认与 `HEAD` 比较，函数实现变动而说明完全没变时会提示 `SHISHAN501`。并排浏览两个提交安排在 4C。
-
-## 当前版本的工具
-
-在本仓库中可以用 `npm run shishan -- <command>` 代替全局命令。四语言示例可用以下命令检查。
-
-```bash
-node apps/cli/dist/main.js scan fixtures/polyglot
-node apps/cli/dist/main.js check fixtures/polyglot --strict
-```
-
-| 命令 | 作用 |
-| --- | --- |
-| `shishan init [root]` | 创建默认 `.shishanrc.json`，已有文件不会覆盖 |
-| `shishan scan [root] [--json]` | 扫描项目并输出覆盖率、诊断和解析统计 |
-| `shishan check [root] [--strict] [--base HEAD]` | 校验语法、绑定和 Git freshness；`--strict` 将 warning 作为失败 |
-| `shishan export [root] [--out file] [--base HEAD]` | 导出带 freshness 诊断、符合 JSON Schema 的完整 IR |
-| `shishan serve [root] [--port 4173] [--base HEAD]` | 启动仅监听 loopback 的本地 Web 服务和增量监听 |
-| `shishan mcp [root] [--port 4173]` | 通过标准输入输出提供只读架构、计划预览与 Git 对比工具。端口用于生成 Web 链接 |
-| `shishan export-site [root] [--out directory]` | 导出静态站点；默认不含源码，`--include-source` 显式打包源码 |
-| `shishan annotate-plan [root] [--out path]` | 为无叙事函数生成 summary 为空、status 为 draft 的人工审核计划 |
-| `shishan annotate-apply [root] [--plan path] [--write]` | 校验 approved 项；默认 dry-run，显式 `--write` 后才原子替换源文件 |
-
-`annotate-plan` 不会覆盖已有审核计划；如需重新生成，先明确移动或删除旧 plan，避免丢失人工填写的 summary 和审批状态。
-
-### 导出只读站点
-
-```bash
-node apps/cli/dist/main.js export-site fixtures/polyglot --out /tmp/shishan-demo
-python3 -m http.server 8080 --directory /tmp/shishan-demo
-```
-
-然后打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)。该页面不需要 ShiShan API、Git、模型 API 或外网。默认只能看叙事；只有确认接收者可以阅读源码时才添加 `--include-source`。
-
-## 已有注释和项目说明
-
-当前版本用 `@shishan` 描述函数与关键步骤，用 `.shishan/project.json` 组织跨文件的项目流程。解析器校验说明对应的源码位置。文字是否准确，仍需结合实现判断。下一版将保留这些说明作为可选输入。
+1. 打开[架构](http://127.0.0.1:4173/?lang=zh-CN&view=architecture&module=apps%2Fcli)，选 **CLI**。图上的箭头指向它引用的 Core 和 Protocol。右侧「相关流程」列出了 CLI 参与的步骤。
+2. 点「合并连续保存事件」进入[阅读](http://127.0.0.1:4173/?lang=zh-CN&view=reader&flow=code-narrative-pipeline&step=collect-changes)，再点 **打开源码**。[`schedule`](apps/cli/src/server.ts) 每次保存都重置计时器，最后一次保存后等 75 毫秒，再把这批文件交给 `flush`。切回「架构」时，CLI 仍在选中状态。
 
 <details>
-<summary>查看 Python 注释示例和绑定规则</summary>
+<summary>查看架构图和源码面板</summary>
 
-```python
-# @shishan function calculate-order
-# @summary Calculate a normalized order total
-# @input raw item prices
-# @output discounted total
-def calculate_order(prices):
-    # @shishan detail normalize-prices
-    # @summary Materialize prices and calculate the subtotal
-    # @covers statements=2
-    prices = list(prices)
-    total = sum(prices)
+![CLI 的依赖、子模块和相关流程](docs/images/architecture-zh.png)
 
-    # @shishan branch apply-discount
-    # @summary Apply a discount to sufficiently large orders
-    # @condition total is at least 100
-    if total >= 100:
-        total *= 0.9
-
-    # @shishan step return-total
-    # @summary Return the final numeric total
-    return total
-```
-
-`detail` 默认绑定下一条 AST 语句。`@covers statements=2` 表示连续两条同层语句；它会作为函数或流程节点上的实现说明出现，不会制造新的流程节点或边。
-
-`call`、`error`、`async` 会分别校验真实调用、异常边界和等待/协程语法；awaited call 应写成一个 `async` 节点，并可用 `@target` 保留调用目标。四语言完整样例见 [fixtures/advanced](fixtures/advanced)。
-
-完整规范见 [docs/protocol.md](docs/protocol.md)，四语言可运行样例见 [fixtures/polyglot](fixtures/polyglot)。
+![阅读页的第 2 步和右侧高亮的 setTimeout(flush, 75)](docs/images/reader-zh.png)
 
 </details>
 
-愿意随代码维护说明的团队可以使用 [ShiShan Authoring Skill](skills/shishan-author)。[四语言项目清单示例](fixtures/polyglot/.shishan/project.json)展示如何把项目节点定位到具体函数。
+**这次改了哪些模块？哪些依赖方也需要检查？**
 
-## 本地开发与验证
+3. 打开[Git 对比](http://127.0.0.1:4173/?lang=zh-CN&view=compare&left=6f85fb5&right=355245b&module=apps%2Fweb)，复现页首的 `6f85fb5 → 355245b`。Web 和 Core 有直接改动。CLI 引用了 Core，图中用黄色提示你复核它。换成两条从同一提交分出的本地分支，还能分别查看两边改过的路径。右侧留空即可对比工作区。
+4. 打开[改动计划](http://127.0.0.1:4173/?lang=zh-CN&view=plan#plan=%7B%22title%22%3A%22%E6%8A%8A%E8%AE%A1%E5%88%92%E6%A0%B8%E5%AF%B9%E7%A7%BB%E5%85%A5%E7%8B%AC%E7%AB%8B%E6%A8%A1%E5%9D%97%22%2C%22files%22%3A%5B%22apps%2Fcli%2Fsrc%2Fmcp.ts%22%2C%22apps%2Fweb%2Fsrc%2FArchitectureView.tsx%22%2C%22packages%2Freview%2Fsrc%2Findex.ts%22%5D%2C%22dependencies%22%3A%5B%7B%22action%22%3A%22add%22%2C%22from%22%3A%22apps%2Fcli%22%2C%22to%22%3A%22packages%2Freview%22%7D%2C%7B%22action%22%3A%22add%22%2C%22from%22%3A%22apps%2Fweb%22%2C%22to%22%3A%22packages%2Freview%22%7D%2C%7B%22action%22%3A%22add%22%2C%22from%22%3A%22packages%2Freview%22%2C%22to%22%3A%22packages%2Fprotocol%22%7D%5D%7D)，预览如何把核对计划的逻辑提取到独立的 `review` 包。点 **编辑计划**，把示例换成自己的文件列表。每行填一个相对仓库根目录的路径，再点 **预览影响**。改完点 **核对工作区**，查看还没动过的文件和超出计划的改动。
 
-[核心解析器](packages/core)通过 [Tree-sitter 和叙事协议](docs/protocol.md) 建立函数索引。[本地服务](apps/cli)合并保存事件，跳过内容未变的文件，把变化部分发送给 [Web](apps/web)。[技术架构](docs/architecture.md)记录了当前实现、源码读取范围和静态导出限制。
+<details>
+<summary>查看新增依赖和进度计算示例</summary>
 
-重新构建 Web 后需要重启 `serve`，让服务登记新生成的静态文件。普通源码保存无需重启。
+![改动计划中 CLI 和 Web 通过绿色虚线指向计划新增的 review 包](docs/images/plan-zh.png)
+
+绿色虚线表示计划新增的依赖。图中的 CLI 和 Web 都将引用 `review`，后者依赖 Protocol。
+
+进度条统计相对起始提交已有差异的计划路径。例如计划改 3 个文件，其中 2 个有差异，进度就是 2/3。原有的未提交改动也会计入，功能是否完成还要看测试。
+
+</details>
+
+## 接入 MCP
+
+让 AI 在写代码前先交代改动范围，完成后用同一个起点复核。
+
+> 我想把核对计划的逻辑提取成独立包。先用 ShiShan 看看会影响哪些模块。列出预计要改的文件、依赖和测试，给我看预览。实现后从同一个提交再比一次，标出计划外的改动。
+
+<details>
+<summary>配置本地 MCP 服务，复现页首的 Git 对比</summary>
+
+完成上面的构建后，给支持 `mcpServers` 的客户端添加以下配置。把两个路径分别换成 ShiShan 入口和目标仓库的绝对路径。
+
+```json
+{
+  "mcpServers": {
+    "shishan": {
+      "command": "node",
+      "args": ["/path/to/shishan/apps/cli/dist/main.js", "mcp", "/path/to/project"]
+    }
+  }
+}
+```
+
+客户端通过标准输入输出启动只读服务。要打开返回的预览链接，请同时对目标仓库运行 `serve`。自定义端口时给两个命令传入相同的 `--port`。
+
+| 入口 | 用途 |
+| --- | --- |
+| `get_architecture` | 看模块和引用，传入 `module` 和 `depth` 展开结构 |
+| `plan_architecture` | 提示词，让当前 AI 客户端根据目标拟定计划 |
+| `preview_change` | 预览文件和依赖的增删，找出需要复核的使用方 |
+| `compare_refs` | 比较两个版本，或将 `left` 设为 `plan.base` 并传入 `plan` 来核对工作区 |
+
+在本仓库调用 `compare_refs` 时传入以下参数，就能看到 Web 内部的 6 项文件变化。
+
+```json
+{ "left": "6f85fb5", "right": "355245b", "module": "apps/web", "depth": 3 }
+```
+
+[架构与 MCP 使用指南](docs/architecture-review.md)包含分叉历史、计划格式和依赖分析的范围。
+
+</details>
+
+## 命令与开发
+
+<details>
+<summary>CLI 命令和离线导出</summary>
+
+在仓库根目录使用 `npm run shishan -- <命令>`。省略 `[root]` 时读取当前目录。
+
+| 命令 | 作用 |
+| --- | --- |
+| `init [root]` | 创建默认 `.shishanrc.json`，保留已有配置 |
+| `scan [root] [--json]` | 查看函数覆盖率、诊断和解析统计 |
+| `check [root] [--strict] [--base HEAD]` | 检查说明与源码的绑定和时效，严格模式下警告也会导致失败 |
+| `export [root] [--out file]` | 导出符合 JSON Schema 的分析结果 |
+| `serve [root] [--port 4173]` | 启动本地 Web 服务并监听源码变化 |
+| `mcp [root] [--port 4173]` | 启动只读 MCP 服务，端口用于生成本地链接 |
+| `export-site [root] [--out directory]` | 导出静态阅读页，需要源码时加 `--include-source` |
+| `annotate-plan [root] [--out path]` | 为缺少说明的函数生成待审核草稿，保留已有计划 |
+| `annotate-apply [root] [--plan path]` | 预演已批准的注释，显式加 `--write` 才写入源码 |
+
+用[四语言示例](fixtures/polyglot)试跑并打开[静态阅读页](http://127.0.0.1:8080)。
+
+```bash
+npm run shishan -- scan fixtures/polyglot
+npm run shishan -- check fixtures/polyglot --strict
+npm run shishan -- export-site fixtures/polyglot --out /tmp/shishan-demo
+python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/shishan-demo
+```
+
+</details>
+
+<details>
+<summary>给自己的项目添加分组和阅读流程</summary>
+
+- [`.shishan/architecture.json`](.shishan/architecture.json) 给模块命名、补充职责，用 `sections` 把一组文件归到同一子模块。未匹配的文件按目录分组。
+- [`.shishan/project.json`](.shishan/project.json) 把跨文件的步骤串成流程。每一步可以通过路径和函数名定位到源码。参考[四语言项目清单](fixtures/polyglot/.shishan/project.json)。
+- `@shishan` 可以给函数和关键语句补说明。「阅读」的函数列表收录已有说明的文件。保存后服务会更新索引，说明文字由作者维护。函数变了而说明没变时，`check --base HEAD` 会用 `SHISHAN501` 提醒复核。
+
+[注释协议](docs/protocol.md) · [进阶示例](fixtures/advanced) · [ShiShan Authoring Skill](skills/shishan-author)
+
+</details>
+
+<details>
+<summary>构建、测试与增量分析基准</summary>
+
+[Core](packages/core) 用 Tree-sitter 建立索引，[CLI](apps/cli) 合并保存事件并把变化发给 [Web](apps/web)。三者通过 [Protocol](packages/protocol) 共享数据结构。重新构建 Web 后请重启 `serve`，让服务加载新的静态文件。
 
 ```bash
 npm test
@@ -174,54 +157,24 @@ npm run shishan -- check . --strict
 npm run benchmark:incremental -- --files=250
 ```
 
-[验证记录](docs/validation.md)包含四语言示例、静态导出、增量更新和 Hono 试用结果。接手开发前请读[当前里程碑交接](MILESTONE_HANDOFF.md)。
-
-<details>
-<summary>旧版 VS Code 插件 0.3.0（Linux，已停止更新）</summary>
-
-扩展位于 [apps/vscode](apps/vscode)。它贡献独立的 ShiShan Activity Bar：上方 `Narrative Preview` 直接显示与 Web 同语义的节点卡片，节点可在侧边栏内切换概览、函数流程和实现细节；下方 `Project Outline` 保留紧凑树形导航。清单节点无需启动浏览器即可查看，只有首次展开函数/细节时才惰性复用本地 CLI snapshot；源码跳转仍限制在当前 workspace。
-
-构建、打包并安装：
-
-```bash
-npm run package -w shishan-vscode
-code --install-extension apps/vscode/shishan-vscode-0.3.0.vsix --force
-```
-
-安装后还可执行：
-
-- `ShiShan: Open Project Narrative`：复用或启动 loopback Web 服务，并默认打开整体 Overview；
-- `ShiShan: Check Narrative Freshness`：运行 `check --strict --base HEAD`；
-- `ShiShan: Refresh Project Narrative`：重新读取项目叙事树；
-- Web 源码面板的 `Open in VS Code`：通过扩展 URI Handler 回到对应文件和位置。
-
-`shishan.language` 可设为 `auto`、`en` 或 `zh-cn`；它同时控制 Activity Bar 运行时文案和从扩展打开的 Web 界面语言。
-
-URI Handler 会拒绝绝对路径、目录穿越和不属于当前 workspace 的文件。扩展不包含独立解析器，只作为 CLI/Web 的薄适配层；在非 ShiShan 源码仓库中使用 Web 命令时，需要把 `shishan.cliPath` 指向已构建的 `apps/cli/dist/main.js`。
-
-早期的 Python 折叠实验保留在 [src](src) 和 [smoke-test.js](scripts/smoke-test.js)。
+[技术架构](docs/architecture.md) · [验证记录](docs/validation.md) · [依赖版本](package-lock.json) · [里程碑交接](MILESTONE_HANDOFF.md)
 
 </details>
 
-## 主要第三方依赖
+## 路线图
 
-| 依赖 | 用途 | 许可证 |
+当前在验证无注释仓库中函数定位的准确性。后续按优先级推进以下工作。
+
+| 优先级 | 里程碑 | 目标 |
 | --- | --- | --- |
-| Tree-sitter 与四语言 grammar | 容错 AST 与增量解析 | MIT |
-| Ajv | JSON Schema 校验 | MIT |
-| Fastify / Chokidar | 本地服务与文件监听 | MIT |
-| React / React Flow | Web UI 与流程图 | MIT |
-| Dagre / ELK.js | 小图同步布局 / 大图 Worker 布局 | MIT / EPL-2.0 OR GPL-3.0-or-later |
-| Vite / Vitest | Web 构建与测试 | MIT |
+| P0 | 4A → 4C | 核对函数定位，按需保存和增量更新版本快照，并排阅读两份历史源码、单独更新一侧 |
+| P1 | 4D | 让 AI 按需解释函数和差异，按版本保留解释 |
+| P2 | 4E | 将选定版本和说明一起交给同事离线复核 |
 
-依赖版本锁定在 [package-lock.json](package-lock.json)。Vite 构建会生成第三方许可证汇总。
+[产品优先级](docs/PRD.md) · [双版本流程图](docs/versioned-code-map.md) · [交互样稿](design/README.md#试用双版本样稿) · [验收标准](docs/IMPLEMENTATION_PLAN.md)
 
-## 文档
+Web 是当前入口。[VS Code 插件](apps/vscode/README.md)已于 0.3.0 版停止更新。
 
-- [产品需求与优先级](docs/PRD.md)
-- [按需更新与双版本阅读](docs/versioned-code-map.md)
-- [Phase 4 实施计划与验收标准](docs/IMPLEMENTATION_PLAN.md)
-- [当前里程碑交接](MILESTONE_HANDOFF.md)
-- [现有协议](docs/protocol.md) · [技术架构](docs/architecture.md) · [验证记录](docs/validation.md)
-- [阅读体验设计记录](design/README.md)
-- [MIT License](LICENSE.md)
+---
+
+[ShiShan 名字与标志的来历](design/brand/README.md) · [MIT 许可证](LICENSE.md)
