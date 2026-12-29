@@ -1,7 +1,8 @@
-import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fixtureDirectory } from '../../../scripts/fixture-directory.mjs';
 import {
   resolveExistingSourceTarget,
   resolveSourceTarget
@@ -41,8 +42,8 @@ describe('VS Code source target validation', () => {
   });
 
   it('rejects a workspace symlink whose real target escapes the workspace', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-vscode-root-'));
-    const outside = await mkdtemp(join(tmpdir(), 'shishan-vscode-outside-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-vscode-root-'));
+    const outside = await fixtureDirectory(join(tmpdir(), 'shishan-vscode-outside-'));
     const secret = join(outside, 'secret.ts');
     await writeFile(secret, 'export const secret = true;\n');
     await symlink(secret, join(root, 'linked.ts'));

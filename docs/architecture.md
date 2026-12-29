@@ -112,8 +112,12 @@ sequenceDiagram
   FS->>Watch: add / change / unlink
   Watch->>Watch: coalesce 75 ms
   Watch->>Index: updatePaths(changed paths)
-  alt content hash unchanged
+  alt all inputs unchanged
     Index-->>Watch: empty patch
+  else package, layout or scope changed
+    Index->>Index: reconcile file set and metadata
+    Index-->>SSE: next generation, possibly no file changes
+    SSE-->>Store: load matching directory
   else same-language edit
     Index->>Parser: changed file only
     Parser->>Parser: calculate minimal edit
@@ -133,14 +137,14 @@ sequenceDiagram
 
 关键不变量：
 
-1. watcher 不触发全项目 scan；
+1. 普通源码事件仅处理受影响路径。筛选变化时重新发现文件集合，复用仍在范围内且内容未变的分析。
 2. 未变化内容不调用 parser；
 3. 相同语言的已缓存文件使用 Tree-sitter incremental tree；
 4. 覆盖率用 accumulator 加减，不遍历重算所有 AST；
 5. SSE 更新不含 `files` 全量字段；
 6. 浏览器保留未变化 `FileAnalysis` 的对象身份；
-7. generation 过期或重复补丁被客户端忽略；
-8. 断线重连发现 generation 缺口时，客户端才重新获取一次快照。
+7. 只合并同一会话且起点与当前代数匹配的下一代补丁，忽略过期或重复的结果。
+8. 发现缺代、补丁起点错误、服务会话变化或旧服务重连时，客户端重取完整快照并刷新目录。
 9. `.shishan/project.json` 自身变化不会触发源码 parser；绑定源码变化时只重算项目节点绑定。
 
 ## 4. 项目整体叙事
@@ -180,7 +184,7 @@ sequenceDiagram
 
 实现指纹遍历函数语法树的全部 token，忽略 comment node 和格式空白，因此普通注释、缩进或空格变化不会误报；标识符、运算符与字面量变化都会改变指纹。叙事指纹只包含稳定的 id、kind、summary、fields、children 和 details，不包含行号。
 
-Git 基线在启动时解析为固定 commit hash，避免运行过程中 `HEAD` 移动导致同一会话使用两套基线。首次只执行一次 changed-path 查询；live update 每个 75 ms 事件批次只查询批次路径；baseline 源码和 AST 按文件缓存。新增文件没有基线，不会被误判为过期。
+Git 基线在启动时解析为固定 commit hash，避免运行过程中 `HEAD` 移动导致同一会话使用两套基线。源码批次按完整差异核对更名两端和转发关系，按文件缓存基线分析。独立新增文件没有同路径基线。有明确来源的实现移动仍须检查原路径。
 
 `SHISHAN501` 是保守启发式：它能发现“实现变了、叙事完全没变”，但不能证明一次文字修改在语义上一定正确。
 
@@ -227,8 +231,8 @@ Web 启动时优先读取 `globalThis.__SHISHAN_STATIC__`；存在时不请求 `
 - SSE 20 秒 heartbeat 不携带项目树；
 - Web 源码面板只渲染选中范围前后少量上下文。
 - 80 个节点以上才动态加载 ELK Worker；单次布局最多 600 个节点、5 秒，失败回退 Dagre；
-- freshness 初始只读取 Git changed-path 列表，后续只查询 watcher 批次路径；
-- 每个 Git baseline 文件最多解析一次并缓存 AST；
+- freshness 每批读取 Git 更名两端与相关新增项，重查受影响的转发关系。
+- 基线按固定提交与旧路径复用分析结果，更名关系变化时清理相关缓存。
 - 静态导出源码默认关闭，启用后总量不超过 25 MiB；
 - 最终静态 data payload 不超过 64 MiB；
 - production Web 不生成 source map，避免静态分享携带约 1.7 MiB 的非运行时数据。
@@ -239,6 +243,8 @@ Web 启动时优先读取 `globalThis.__SHISHAN_STATIC__`；存在时不请求 `
 - 未修改文件对象未替换；
 - patch 只包含一个 upsert；
 - 输出 patch 与 snapshot 的字节比例。
+
+[HTTP 架构基准](../scripts/benchmark-architecture.mts)对照同一工作区的缓存与完整重建。[工作区输入](../packages/core/src/workspace-inputs.ts)与源码共用索引的会话和代数。模块包名、架构说明或根目录筛选条件单独改变时，在线服务同样通知读者。请求核查文件身份后复用索引已读取的字节，基准分别计量读取和解析。在线源码请求绑定选中版本，实际文件已变更时返回 409，读端清除过期坐标。具体约束见[实施细则](../ShiShan-架构实施细则.md)。
 
 ## 9. VS Code 与批量注释边界
 
@@ -277,6 +283,6 @@ VS Code 扩展不嵌入第二套解析器。可安装 VSIX 贡献独立 Activity
 - 当前 Node 绑定的索引和列使用 UTF-16 码元。详见 [calculateEdit](../packages/core/src/parser-engine.ts) 和 [Unicode 增量测试](../packages/core/src/unicode.test.ts)。
 - 大型项目首次快照仍与项目规模线性相关；单函数超过 600 个叙事节点时 Web 显式截断；
 - Web 提供人工维护的跨函数项目叙事，不自动推断完整跨文件调用图；
-- freshness 暂不跨 Git rename 关联旧路径，也不证明修改后的叙事语义正确；
+- freshness 支持 Git 更名、静态相对路径的具名和星号转发、值导入后再导出。证据不足时提示复核，无法证明叙事语义正确。
 - 当前交付与 CI 只面向 Linux，macOS 和 Windows 已按产品决策延期；
 - 静态导出需要普通 HTTP 静态托管，不能保证浏览器直接用 `file://` 打开 ES module。

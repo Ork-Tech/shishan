@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   changedPaths,
-  dependencyChanges,
+  dependencyReviews,
   impact,
   linkKey,
   moduleId,
@@ -10,10 +10,12 @@ import {
   type Architecture,
   type ChangePlan,
   type Comparison,
+  type DependencyReview,
+  type EvidenceGap,
   type ModuleInfo,
   type WorkspaceArchitecture
 } from '@shishan/protocol/architecture';
-import type { ProjectNarrativeFlow } from '@shishan/protocol';
+import type { FileAnalysis, ProjectNarrativeFlow, ProjectVersion } from '@shishan/protocol';
 import { moduleStructure, type StructureDepth } from '@shishan/protocol/structure';
 import { ModuleStructure, type OpenCode } from './ModuleStructure.js';
 import { linearSteps } from './FlowReader.js';
@@ -32,6 +34,9 @@ export interface ArchitectureSample {
 type Mode = Exclude<Page, 'reader'>;
 interface Props {
   sample?: ArchitectureSample;
+  recovery?: number;
+  version?: ProjectVersion;
+  files?: ReadonlyMap<string, FileAnalysis>;
   locale: UiLocale;
   route: Route;
   depth: StructureDepth;
@@ -45,9 +50,21 @@ const short = (sha: string | null) => sha?.slice(0, 8);
 const blank: Architecture = { modules: [], dependencies: [], skipped: [] };
 
 async function get<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) throw Error('Unable to read project');
   return response.json() as Promise<T>;
+}
+
+function matchesVersion(version?: ProjectVersion, directory?: ProjectVersion) {
+  return version?.sessionId === directory?.sessionId &&
+    (!directory || directory.generation === version?.generation);
+}
+
+export async function readDirectory(version: ProjectVersion | undefined, signal: AbortSignal) {
+  const result = await get<WorkspaceArchitecture>('/api/architecture', signal);
+  signal.throwIfAborted();
+  if (!matchesVersion(version, result.version)) throw Error('Directory and project versions differ');
+  return result;
 }
 
 function planFromHash() {
@@ -90,10 +107,61 @@ function Group({ title, files, open = false }: { title: string; files: string[];
   );
 }
 
-function PlanStatus({ plan, result, zh }: { plan: ChangePlan; result: Comparison; zh: boolean }) {
+const gapLabels: Record<EvidenceGap['reason'], [string, string]> = {
+  'too-large': ['超出单文件读取上限', 'File size limit exceeded'],
+  budget: ['超出扫描预算', 'Scan budget exceeded'],
+  unreadable: ['无法读取文件', 'Unreadable file'],
+  binary: ['二进制内容', 'Binary content'],
+  'syntax-error': ['语法错误', 'Syntax error'],
+  'parse-error': ['解析失败', 'Parse failed'],
+  unresolved: ['无法解析依赖', 'Unresolved import'],
+  missing: ['缺少文件证据', 'Missing file evidence'],
+  skipped: ['文件被跳过', 'Skipped file']
+};
+
+function reviewLine(edge: DependencyReview, zh: boolean, working: boolean) {
+  const labels = {
+    added: ['已新增', 'Added'],
+    removed: ['已移除', 'Removed'],
+    'still-present': ['仍有导入，尚未移除', 'Still imported'],
+    'already-present': ['起始版本已有该依赖', 'Already present at the start'],
+    'absent-before': ['起始版本没有该依赖', 'Absent at the start'],
+    'absent-after': ['目标版本没有该依赖', 'Absent in the target'],
+    incomplete:
+      edge.action === 'add'
+        ? ['无法确认新增', 'Addition unconfirmed']
+        : ['无法确认移除', 'Removal unconfirmed']
+  };
+  const language = zh ? 0 : 1;
+  const target = working ? ['工作区', 'Working tree'] : ['目标版本', 'Target'];
+  const lines = [edge.from + ' → ' + edge.to + ' · ' + labels[edge.reason][language]];
+  for (const gap of edge.gaps) {
+    const side = gap.side === 'left' ? ['起始版本', 'Base'] : target;
+    lines.push([side[language], gap.path, gapLabels[gap.reason][language]].join(' · '));
+  }
+  if (!edge.gaps.length && edge.evidence.length) lines.push(edge.evidence.join(', '));
+  return lines.join('\n');
+}
+
+export function PlanStatus({
+  plan,
+  result,
+  zh
+}: {
+  plan: ChangePlan;
+  result: Comparison;
+  zh: boolean;
+}) {
   if (plan.base && plan.base !== result.left.sha)
     return <p role="alert">{zh ? '计划的起点与比较起点不同。' : 'Different base commit.'}</p>;
-  const { touched, pending, outside, dependencies, outsideDependencies } = reviewPlan(plan, result);
+  const { touched, pending, outside, dependencies, outsideDependencies, unknownDependencies } =
+    reviewPlan(plan, result);
+  const titles = {
+    observed: zh ? '已观察到的计划依赖变化' : 'Observed dependency changes',
+    pending: zh ? '尚未观察到的计划依赖变化' : 'Pending dependency changes',
+    unknown: zh ? '证据不足的计划依赖变化' : 'Insufficient evidence for planned dependency changes'
+  };
+  const line = (edge: DependencyReview) => reviewLine(edge, zh, !result.right.sha);
   return (
     <div className="arch-status">
       <h3>
@@ -108,21 +176,12 @@ function PlanStatus({ plan, result, zh }: { plan: ChangePlan; result: Comparison
       <Group title={zh ? '已涉及' : 'Touched'} files={touched} />
       <Group title={zh ? '尚未涉及' : 'Untouched'} files={pending} />
       <Group title={zh ? '计划外的文件差异' : 'Other changed paths'} files={outside} />
-      {[true, false].map((observed) => (
+      {(['observed', 'pending', 'unknown'] as const).map((status) => (
         <Group
-          key={String(observed)}
-          title={
-            observed
-              ? zh
-                ? '已观察到的计划依赖变化'
-                : 'Observed dependency changes'
-              : zh
-                ? '尚未观察到的计划依赖变化'
-                : 'Pending dependency changes'
-          }
-          files={dependencies
-            .filter((edge) => edge.observed === observed)
-            .map((edge) => (edge.action === 'add' ? '+ ' : '− ') + edge.from + ' → ' + edge.to)}
+          key={status}
+          title={titles[status]}
+          files={dependencies.filter((edge) => edge.status === status).map(line)}
+          open={status === 'unknown'}
         />
       ))}
       <Group
@@ -130,6 +189,13 @@ function PlanStatus({ plan, result, zh }: { plan: ChangePlan; result: Comparison
         files={outsideDependencies.map(
           (item) => (item.action === 'add' ? '+ ' : '− ') + item.from + ' → ' + item.to
         )}
+      />
+      <Group
+        title={
+          zh ? '证据不足的计划外依赖变化' : 'Insufficient evidence for other dependency changes'
+        }
+        files={unknownDependencies.map(line)}
+        open
       />
     </div>
   );
@@ -211,7 +277,8 @@ function picture(graph: Architecture, plan?: ChangePlan, diff?: Comparison) {
     for (const node of source?.modules ?? []) modules.set(node.id, node);
     for (const link of source?.dependencies ?? []) edges.set(linkKey(link), link);
   }
-  const edits = diff ? dependencyChanges(diff.before, diff.after) : (plan?.dependencies ?? []);
+  const reviews = diff ? dependencyReviews(diff.before, diff.after) : [];
+  const edits = diff ? reviews.filter((edge) => edge.observed) : (plan?.dependencies ?? []);
   const files = diff ? changedPaths(diff.changes) : (plan?.files ?? []);
   for (const edge of edits) edges.set(linkKey(edge), edge);
   for (const id of [
@@ -231,6 +298,7 @@ function picture(graph: Architecture, plan?: ChangePlan, diff?: Comparison) {
     modules: [...modules.values()],
     links: [...edges.values()],
     edits,
+    unknown: reviews.filter((edge) => edge.status === 'unknown'),
     direct,
     review,
     files
@@ -238,9 +306,12 @@ function picture(graph: Architecture, plan?: ChangePlan, diff?: Comparison) {
 }
 
 // @shishan function review-architecture
-// @summary 切换全局、版本差异和计划时复用模块图。读者主动刷新或比较，只有最近一次操作能替换页面结果。
+// @summary 项目版本变化时保留展开状态，并标明仍在显示上一版架构。只接受同一会话、同一代的目录响应，手动比较和计划核对保留各自的结果。
 export function ArchitectureView({
   sample,
+  recovery,
+  version,
+  files,
   locale,
   route,
   depth,
@@ -271,15 +342,19 @@ export function ArchitectureView({
         ? update({ compareModule: id })
         : setPlanModule(id);
   const [busy, setBusy] = useState(false);
+  const [refreshId, setRefreshId] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [directoryFailed, setDirectoryFailed] = useState(false);
   const [error, setError] = useState('');
   const [left, setLeft] = useState(route.left ?? '');
   const [right, setRight] = useState(route.right ?? '');
   const current = useRef<AbortController | null>(null);
   const info = useRef<HTMLElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const graph = (mode === 'compare' && pair ? pair.after : workspace?.graph) ?? blank;
-  const comparison = mode === 'compare' ? pair : undefined;
-  const proposal = mode === 'plan' && !editing ? plan : undefined;
+  const reviewing = mode === 'plan' && !editing;
+  const comparison = mode === 'compare' ? pair : reviewing ? checked : undefined;
+  const proposal = reviewing && !checked ? plan : undefined;
+  const graph = comparison?.after ?? workspace?.graph ?? blank;
   const trees = useMemo(
     () =>
       new Map(
@@ -336,24 +411,39 @@ export function ArchitectureView({
       if (!request.signal.aborted) setBusy(false);
     }
   }
-  function refresh() {
-    return run(async (signal) => {
-      const result = await get<WorkspaceArchitecture>('/api/architecture', signal);
-      return () => {
-        setWorkspace(result);
-        onGit?.(!!result.head);
-        setLeft((prev) => prev || result.head?.name || 'HEAD');
-      };
-    });
-  }
   const [visited, setVisited] = useState(page !== 'reader');
+  const restoring = useRef('');
   useEffect(() => {
     if (page !== 'reader') setVisited(true);
   }, [page]);
   useEffect(() => {
-    if (!sample && visited) void refresh();
+    if (recovery) {
+      setWorkspace(undefined);
+      setPair(undefined);
+      setChecked(undefined);
+      setBusy(false);
+      restoring.current = '';
+    }
     return () => current.current?.abort();
-  }, [sample, visited]);
+  }, [recovery]);
+  // Background reads must not cancel an explicit comparison or reset the open tree on every save.
+  useEffect(() => {
+    if (sample || !visited) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setRefreshing(true);
+    setDirectoryFailed(false);
+    readDirectory(version, signal)
+      .then((result) => {
+        if (signal.aborted) return;
+        setWorkspace(result);
+        onGit?.(!!result.head);
+        setLeft((prev) => prev || result.head?.name || 'HEAD');
+      })
+      .catch(() => { if (!signal.aborted) setDirectoryFailed(true); })
+      .finally(() => { if (!signal.aborted) setRefreshing(false); });
+    return () => controller.abort();
+  }, [sample, visited, version?.sessionId, version?.generation, recovery, refreshId, onGit]);
   useLayoutEffect(() => {
     if (mode !== lastMode) {
       if (workspace) {
@@ -378,7 +468,6 @@ export function ArchitectureView({
     window.addEventListener('hashchange', readPlan);
     return () => window.removeEventListener('hashchange', readPlan);
   }, [sample]);
-  const restoring = useRef('');
   useEffect(() => {
     if (!workspace?.head || page !== 'compare' || sample || !route.left) return;
     const key = route.left + '..' + (route.right ?? '');
@@ -445,25 +534,28 @@ export function ArchitectureView({
     }
   }
   const changed = workspace && mode !== 'architecture' && (comparison || proposal);
-  const analysis = mode === 'plan' && !editing ? checked : comparison;
-  const incomplete = [
-    ...new Set([
-      ...graph.skipped,
-      ...(analysis?.before.skipped ?? []),
-      ...(analysis?.after.skipped ?? [])
-    ])
-  ];
+  const incomplete = [...new Set([...graph.skipped, ...(comparison?.before.skipped ?? [])])];
   return (
     <div className="architecture" ref={root} hidden={page === 'reader'}>
       <div className="arch-content">
         <section className="arch-main">
-          {busy && <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>}
+          {(busy || (refreshing && !workspace)) && <p role="status">{zh ? '正在读取…' : 'Loading…'}</p>}
           {error && <p role="alert">{error}</p>}
+          {directoryFailed && !comparison && (
+            <p role="alert">
+              {zh ? '无法确认目录版本，请更新架构后重新选择。' : 'Could not verify the directory. Refresh the architecture and select again.'}
+            </p>
+          )}
           {mode === 'architecture' && (
             <div className="arch-title">
               <h1>{zh ? '项目架构' : 'Project architecture'}</h1>
               {!sample && (
-                <button type="button" className="arch-refresh" disabled={busy} onClick={refresh}>
+                <button
+                  type="button"
+                  className="arch-refresh"
+                  disabled={refreshing}
+                  onClick={() => setRefreshId((id) => id + 1)}
+                >
                   <svg
                     viewBox="0 0 16 16"
                     width="15"
@@ -485,7 +577,14 @@ export function ArchitectureView({
           {mode === 'architecture' && workspace && (
             <>
               {graph.summary && <p className="arch-summary">{graph.summary}</p>}
-              <p className="arch-meta">
+              <p
+                className="arch-meta"
+                data-session-id={workspace.version?.sessionId}
+                data-generation={workspace.version?.generation}
+              >
+                {workspace.version && !matchesVersion(version, workspace.version) && (
+                  <strong role="status">{zh ? '上一版架构 · ' : 'Previous architecture · '}</strong>
+                )}
                 {workspace.head && (
                   <code>
                     {workspace.head.name} · {short(workspace.head.sha)}
@@ -530,9 +629,7 @@ export function ArchitectureView({
                   }}
                 >
                   <datalist id="arch-refs">
-                    {workspace?.branches.map((ref) => (
-                      <option key={ref.name} value={ref.name} />
-                    ))}
+                    {workspace?.branches.map((ref) => <option key={ref.name} value={ref.name} />)}
                   </datalist>
                   <input
                     required
@@ -558,6 +655,13 @@ export function ArchitectureView({
                 </form>
               )}
               {pair && <DiffSummary comparison={pair} zh={zh} />}
+              {pair && (
+                <Group
+                  title={zh ? '证据不足的依赖变化' : 'Insufficient evidence for dependency changes'}
+                  files={map.unknown.map((edge) => reviewLine(edge, zh, !pair.right.sha))}
+                  open
+                />
+              )}
             </>
           )}
           {mode === 'plan' && (
@@ -638,7 +742,7 @@ export function ArchitectureView({
             <div className="arch-legend">
               <span className="direct">
                 {map.direct.size}{' '}
-                {mode === 'plan'
+                {proposal
                   ? zh
                     ? '个计划模块'
                     : 'planned modules'
@@ -693,6 +797,8 @@ export function ArchitectureView({
                 }
                 tree={tree}
                 zh={zh}
+                contentHashes={graph.contentHashes}
+                files={sample || comparison?.right.sha ? undefined : files}
                 readable={new Set(node.files)}
                 onRead={comparison?.right.sha ? undefined : onRead}
               />
@@ -749,11 +855,13 @@ export function ArchitectureView({
                       comparison?.before.dependencies.find(match)?.evidence ??
                       [];
                     const edit = map.edits.find(match);
+                    const uncertain = map.unknown.some(match);
                     return (
                       <div className="arch-relation" key={target}>
                         <button type="button" onClick={() => select(target)}>
                           {edit && (edit.action === 'add' ? '+ ' : '− ')}
                           {target} ↗
+                          {uncertain && (zh ? ' · 证据不足' : ' · Insufficient evidence')}
                         </button>
                         {evidence.length > 0 && (
                           <Group title={zh ? '引用文件' : 'Sources'} files={evidence} />

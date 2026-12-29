@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fixtureDirectory } from '../../../scripts/fixture-directory.mjs';
 import type { FileAnalysis } from '@shishan/protocol';
 import {
   PROJECT_NARRATIVE_FILE,
@@ -85,7 +86,7 @@ const manifest = {
 
 describe('project narrative manifest', () => {
   it('binds project nodes to indexed symbols and function narratives', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-project-narrative-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-project-narrative-'));
     await writeManifest(root, manifest);
     const result = await loadProjectNarrative(
       root,
@@ -102,7 +103,7 @@ describe('project narrative manifest', () => {
   });
 
   it('rejects broken topology and unsafe source traversal', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-project-invalid-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-project-invalid-'));
     await writeManifest(root, {
       ...manifest,
       flows: [
@@ -134,7 +135,7 @@ describe('project narrative manifest', () => {
   });
 
   it('reports missing symbols without hiding an otherwise valid flow', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-project-symbol-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-project-symbol-'));
     await writeManifest(root, {
       ...manifest,
       flows: [

@@ -98,6 +98,7 @@ const english = {
   'source.notIncluded':
     'Source was not included in this static export. Re-export with --include-source to enable source navigation.',
   'source.loadFailed': 'Could not load source ({status}).',
+  'source.changed': 'The source changed or could not be verified. Refresh and select the target again.',
   'source.title': 'Source',
   'source.openVsCode': 'Open in VS Code',
   'source.loading': 'Loading source…',
@@ -207,6 +208,7 @@ const chinese: Record<MessageKey, string> = {
   'source.notIncluded':
     '这个静态导出没有包含源码；请使用 --include-source 重新导出以启用源码导航。',
   'source.loadFailed': '无法加载源码（{status}）。',
+  'source.changed': '源码已变更或无法确认版本。请刷新后重新选择。',
   'source.title': '源码',
   'source.openVsCode': '在 VS Code 中打开',
   'source.loading': '正在加载源码…',

@@ -7,6 +7,7 @@ interface SourcePanelProps {
   range?: SourceRange;
   wholeFile?: boolean;
   version?: string;
+  currentVersion?: string;
   staticSources?: Readonly<Record<string, string>>;
   staticMode?: boolean;
   onClose?(): void;
@@ -14,23 +15,50 @@ interface SourcePanelProps {
 
 const MAX_VISIBLE_LINES = 240;
 
+interface SourceRequest {
+  path: string;
+  version: string;
+}
+type SourceResult =
+  | { status: 'ready'; text: string }
+  | { status: 'changed' }
+  | { status: 'failed'; code: number };
+
+export async function readSource(request: SourceRequest, signal: AbortSignal): Promise<SourceResult> {
+  const query = new URLSearchParams({ path: request.path, version: request.version });
+  const response = await fetch('/api/source?' + query, { signal, cache: 'no-store' });
+  signal.throwIfAborted();
+  if ([403, 404, 409, 413].includes(response.status)) return { status: 'changed' };
+  if (!response.ok) return { status: 'failed', code: response.status };
+  if (response.headers.get('x-shishan-content-hash') !== request.version) return { status: 'changed' };
+  const text = await response.text();
+  signal.throwIfAborted();
+  return { status: 'ready', text };
+}
+
 // @shishan function show-explained-source
-// @summary 从架构进入文件时从头显示代码，从步骤进入时显示附近上下文并突出这条说明覆盖的行。
+// @summary 只在选中版本、当前索引与返回的源码版本一致时高亮目标。文件已变更时提示重新选择。
 // @input range 用户选择的说明所绑定的文件与行范围。
 // @output 带行号的源码片段，或未选择、未导出源码、加载失败等状态提示。
 // @effect 在线模式从本地服务读取源码；静态模式只读取导出时包含的源码。
-// @note 最多展示 240 行并提示截断；在线模式提供返回 VS Code 的链接，也可以关闭源码回到叙事。
+// @note 最多展示 240 行并提示截断。在线模式确认版本后才显示行号与 VS Code 链接。
 export function SourcePanel({
   range,
   version,
+  currentVersion,
   wholeFile = false,
   staticSources,
   staticMode = false,
   onClose
 }: SourcePanelProps) {
   const { t } = useI18n();
-  const [source, setSource] = useState('');
-  const [error, setError] = useState('');
+  const request = useMemo(() =>
+    !staticMode && range && version && version === currentVersion && /^[a-f0-9]{64}$/.test(version)
+      ? { path: range.path, version }
+      : undefined,
+    [range, version, currentVersion, staticMode]
+  );
+  const [loaded, setLoaded] = useState<{ request: SourceRequest; result: SourceResult }>();
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -42,43 +70,32 @@ export function SourcePanel({
   }, []);
 
   useEffect(() => {
-    if (!range) {
-      setSource('');
-      setError('');
-      return;
-    }
+    if (!request) return;
     const controller = new AbortController();
-    setSource('');
-    setError('');
-    if (staticMode) {
-      const staticSource = staticSources?.[range.path];
-      if (staticSource === undefined) {
-        setError(t('source.notIncluded'));
-      } else {
-        setSource(staticSource);
-      }
-      return;
-    }
-    fetch('/api/source?path=' + encodeURIComponent(range.path), {
-      signal: controller.signal
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(t('source.loadFailed', { status: response.status }));
-        }
-        return response.text();
+    readSource(request, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setLoaded({ request, result });
       })
-      .then(setSource)
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : String(reason));
-        }
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setLoaded({ request, result: { status: 'failed', code: 0 } });
       });
     return () => controller.abort();
-  }, [range?.path, staticMode, staticSources, t, version]);
+  }, [request]);
+
+  // Hide the old body immediately, even before React runs the previous effect's cleanup.
+  const result = request && loaded?.request === request ? loaded.result : undefined;
+  const source = staticMode && range
+    ? staticSources?.[range.path]
+    : result?.status === 'ready' ? result.text : undefined;
+  const error = staticMode
+    ? source === undefined ? t('source.notIncluded') : undefined
+    : !request || result?.status === 'changed'
+      ? t('source.changed')
+      : result?.status === 'failed' ? t('source.loadFailed', { status: result.code }) : undefined;
 
   const visible = useMemo(() => {
-    if (!range || !source) {
+    if (!range || source === undefined) {
       return { lines: [], truncated: false };
     }
     const lines = source.split(/\r?\n/);
@@ -119,10 +136,10 @@ export function SourcePanel({
           <strong>{range.path}</strong>
         </div>
         <div className="source-actions">
-          {!staticMode ? (
+          {!staticMode && source !== undefined ? (
             <a href={vscodeSourceUrl(range)}>{t('source.openVsCode')}</a>
           ) : null}
-          {!wholeFile && <span>L{range.start.line + 1}–{range.end.line + 1}</span>}
+          {!wholeFile && source !== undefined && <span>L{range.start.line + 1}–{range.end.line + 1}</span>}
           {onClose ? (
             <button ref={closeButton} type="button" onClick={onClose}>
               {t('flow.hideSource')}
@@ -130,7 +147,7 @@ export function SourcePanel({
           ) : null}
         </div>
       </header>
-      {error ? <p className="source-error">{error}</p> : null}
+      {error ? <p className="source-error" role="alert">{error}</p> : null}
       {!error && visible.lines.length === 0 ? (
         <p className="source-loading">{t('source.loading')}</p>
       ) : null}

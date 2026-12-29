@@ -1,12 +1,12 @@
 import {
   mkdir,
-  mkdtemp,
   readFile,
   writeFile
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fixtureDirectory } from '../../../scripts/fixture-directory.mjs';
 import { exportStaticSite } from './static-export.js';
 
 const source = [
@@ -43,7 +43,7 @@ function payloadFromScript(script: string): {
 
 describe('static site export', () => {
   it('creates an offline site without exposing source by default', async () => {
-    const temporary = await mkdtemp(join(tmpdir(), 'shishan-static-'));
+    const temporary = await fixtureDirectory(join(tmpdir(), 'shishan-static-'));
     const project = join(temporary, 'project');
     await mkdir(project);
     await writeFile(join(project, 'greet.ts'), source);
@@ -84,7 +84,7 @@ describe('static site export', () => {
   });
 
   it('includes indexed source only when explicitly requested', async () => {
-    const temporary = await mkdtemp(join(tmpdir(), 'shishan-static-source-'));
+    const temporary = await fixtureDirectory(join(tmpdir(), 'shishan-static-source-'));
     const project = join(temporary, 'project');
     await mkdir(project);
     await writeFile(join(project, 'greet.ts'), source);

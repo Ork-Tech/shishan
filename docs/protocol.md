@@ -166,11 +166,13 @@ v1.2 表达的是可读叙事关系，不承诺完整编译器级 CFG。`call`�
 | 范围 | 含义 |
 | --- | --- |
 | `SHISHAN001–003` | 源码语法、资源上限或单文件读取/解析失败 |
+| `SHISHAN004` | 工作区输入不可用，检查包清单、架构说明或筛选配置 |
 | `SHISHAN101–105` | header、kind、ID、covers 或 summary 错误 |
 | `SHISHAN201–203` | 字段错误 |
 | `SHISHAN301–306` | AST 绑定、范围、作用域或重复目标错误 |
 | `SHISHAN401` | 命名函数尚无 function narrative，默认 info |
 | `SHISHAN501` | 相对 Git 基线实现 token 已变化，但函数叙事指纹完全未变化 |
+| `SHISHAN502` | Git 基线或更名来源缺少可靠证据，需复核 |
 | `SHISHAN601–606` | 项目清单读取/Schema、图拓扑、路径与源码符号绑定错误 |
 
 ## 9. Git freshness
@@ -178,16 +180,18 @@ v1.2 表达的是可读叙事关系，不承诺完整编译器级 CFG。`call`�
 freshness 不改变 `shishan/v1.2` IR 拓扑，而是在 `FileAnalysis.diagnostics` 中增加维护性提示：
 
 1. 启动时把 `--base`（默认 `HEAD`）解析并固定为 commit hash；
-2. 仅对 Git 报告为 changed 的当前文件读取 baseline 版本；
+2. 对修改项读取同路径基线。Git 更名、具名和星号转发、值导入后再导出时，核实原路径、目标基线、导出和叙事 ID，在目标路径定位诊断。
 3. 用 Tree-sitter token 生成函数实现指纹，忽略空白和 comment node；
 4. 用 function/child/detail 的 id、kind、summary 与 fields 生成叙事指纹；
 5. 实现指纹变化而叙事指纹相同时产生 `SHISHAN501` warning。
 
 该诊断表示“必须复核”，不是自然语言正确性的证明。正确处理方式是检查 summary、condition、effect、children 和 details 是否仍与实现一致；如果确实需要更新，应写出有意义的变化，而不是机械修改标点来改变指纹。
 
-新增文件没有 baseline，不产生过期诊断。普通注释或纯格式变化不改变实现指纹。当前版本不跨 Git rename 匹配旧路径。
+独立新增文件不产生过期诊断。普通注释或纯格式变化不改变实现指纹。遇到基线损坏、匹配歧义、删除与新增共享局部 ID 但 Git 未确认更名等情况，产生 `SHISHAN502`。严格模式会拦住两种告警。
 
 ## 10. 版本与兼容
+
+实时索引在快照和补丁中提供 `sessionId`，补丁同时提供 `baseGeneration`。这两个补丁字段一起出现或一起缺省。同一份架构图和项目文件集合由索引共同定版。仅包清单、架构说明或筛选输入变化时，补丁可以有空的文件数组，仍要按新代读取目录。只在同一会话内比较代数，变化补丁从当前代数接续到下一代。重连遇到新会话、缺代或不明起点时重新读取完整快照。旧版无会话数据仍可读取，使用旧版严格 Schema 的外部读端需先更新校验规则。
 
 - payload 必须携带 `protocolVersion: "shishan/v1.2"`；
 - v1.2 保留 v1.1 的全部函数注释语法与字段语义，并在 snapshot/patch 中加入项目叙事；

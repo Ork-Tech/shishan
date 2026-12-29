@@ -22,18 +22,25 @@
     "build:web": "npm run build -w @shishan/web",
     "build:vscode": "npm run build -w shishan-vscode",
     "build": "npm run build:packages && npm run build:web && npm run build:vscode",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts/tsconfig.json",
     "test": "npm run build:packages && vitest run",
     "test:watch": "vitest",
     "shishan": "node apps/cli/dist/main.js",
     "dev:web": "npm run dev -w @shishan/web",
     "benchmark:incremental": "npm run build:packages && node scripts/benchmark-incremental.mts",
+    "benchmark:architecture": "npm run build:packages && node scripts/benchmark-architecture.mts",
     "legacy:compile": "tsc -p tsconfig.json",
-    "legacy:test:fold": "node scripts/smoke-test.js"
+    "legacy:test:fold": "node scripts/smoke-test.js",
+    "check:boundaries": "node scripts/check-boundaries.mts",
+    "test:checked": "node scripts/test-evidence.mts",
+    "test:browser": "node scripts/verify.mts --browser",
+    "verify": "node scripts/verify.mts",
+    "verify:round": "python3 -IB scripts/verify_round.py"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
     "@types/vscode": "1.85.0",
+    "playwright": "1.58.2",
     "tree-sitter-c": "0.23.2",
     "typescript": "7.0.2",
     "vitest": "4.1.11"

@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
+import fs, { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { fixtureDirectory } from '../../../scripts/fixture-directory.mjs';
 import {
   validateProtocolPayload,
   type FileAnalysis,
@@ -58,6 +60,31 @@ const simpleTs = (value: number): string =>
   ].join('\n');
 
 describe('ProjectIndex', () => {
+  it('separates sessions even when the root, generation and contents are unchanged', async () => {
+    const index = await ProjectIndex.create(fixtureRoot);
+    const first = await index.initialize();
+    const second = await (await ProjectIndex.create(fixtureRoot)).initialize();
+    expect(first.sessionId).toBeTruthy();
+    expect(second.sessionId).toBeTruthy();
+    expect(second.sessionId).not.toBe(first.sessionId);
+    expect(second.generation).toBe(first.generation);
+    expect(second.files.map(({ path, contentHash }) => [path, contentHash])).toEqual(
+      first.files.map(({ path, contentHash }) => [path, contentHash])
+    );
+    const { sessionId, ...legacySnapshot } = first;
+    expect(validateProtocolPayload(legacySnapshot).valid).toBe(true);
+    expect(validateProtocolPayload({ ...first, sessionId: '' }).valid).toBe(false);
+    const patch = await index.updatePaths([]);
+    expect(patch).toMatchObject({
+      sessionId, generation: first.generation, baseGeneration: first.generation
+    });
+    const { sessionId: id, baseGeneration, ...legacyPatch } = patch;
+    expect(validateProtocolPayload(patch).valid).toBe(true);
+    expect(validateProtocolPayload(legacyPatch).valid).toBe(true);
+    expect(validateProtocolPayload({ ...legacyPatch, sessionId: id }).valid).toBe(false);
+    expect(validateProtocolPayload({ ...legacyPatch, baseGeneration }).valid).toBe(false);
+  });
+
   it('binds call, error, and async nodes in every primary language', async () => {
     const index = await ProjectIndex.create(advancedFixtureRoot);
     const snapshot = await index.initialize();
@@ -88,7 +115,7 @@ describe('ProjectIndex', () => {
   });
 
   it('rejects semantic node kinds when the target AST does not contain that behavior', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-semantic-kind-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-semantic-kind-'));
     await writeFile(
       join(root, 'invalid.ts'),
       [
@@ -114,7 +141,7 @@ describe('ProjectIndex', () => {
   });
 
   it('does not treat calls inside a newly declared nested function as an executed call', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-nested-call-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-nested-call-'));
     await writeFile(
       join(root, 'nested.ts'),
       [
@@ -165,7 +192,7 @@ describe('ProjectIndex', () => {
   });
 
   it('emits manifest-only patches and preserves source bindings', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-project-patch-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-project-patch-'));
     await mkdir(join(root, '.shishan'));
     await writeFile(join(root, 'value.ts'), simpleTs(1));
     const project = (summary: string): string =>
@@ -212,7 +239,7 @@ describe('ProjectIndex', () => {
   });
 
   it('updates only a changed file and reuses untouched file objects', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-incremental-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-incremental-'));
     await writeFile(join(root, 'a.ts'), simpleTs(1));
     await writeFile(join(root, 'b.ts'), simpleTs(2).replaceAll('read-value', 'read-other'));
     const index = await ProjectIndex.create(root);
@@ -231,6 +258,8 @@ describe('ProjectIndex', () => {
       reusedFileCount: 1
     });
     expect(patch.upsertFiles[0]?.parseMode).toBe('incremental');
+    expect(patch.sessionId).toBe(initial.sessionId);
+    expect(patch.baseGeneration).toBe(initial.generation);
     expect(index.file('b.ts')).toBe(untouched);
     expect(patch.generation).toBe(initial.generation + 1);
 
@@ -242,12 +271,14 @@ describe('ProjectIndex', () => {
 
     await unlink(join(root, 'b.ts'));
     const removed = await index.updatePaths(['b.ts']);
+    expect(removed.baseGeneration).toBe(patch.generation);
+    expect(removed.sessionId).toBe(initial.sessionId);
     expect(removed.removedFiles).toEqual(['b.ts']);
     expect(index.file('b.ts')).toBeUndefined();
   });
 
   it('does not parse files above the resource safety limit', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-limit-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-limit-'));
     await writeFile(join(root, 'large.js'), 'x'.repeat(MAX_SOURCE_BYTES + 1));
     const index = await ProjectIndex.create(root);
     const snapshot = await index.initialize();
@@ -257,7 +288,7 @@ describe('ProjectIndex', () => {
   });
 
   it('parses and incrementally updates sources beyond the native 32 KiB buffer', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-parser-buffer-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-parser-buffer-'));
     const path = join(root, 'large.ts');
     const padding = '// ' + 'x'.repeat(40_000) + '\n';
     await writeFile(path, padding + simpleTs(1));
@@ -290,7 +321,7 @@ describe('ProjectIndex', () => {
   });
 
   it('uses the same include and exclude policy for live updates', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-policy-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-policy-'));
     await writeFile(
       join(root, '.shishanrc.json'),
       JSON.stringify({
@@ -311,8 +342,60 @@ describe('ProjectIndex', () => {
     expect(index.sourcePath('ignored-new.ts')).toBeUndefined();
   });
 
+  it('retries transient metadata reads and never reuses the failed result for the same stamp', async () => {
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-retry-'));
+    const pkg = 'package.json';
+    await writeFile(join(root, 'value.ts'), simpleTs(1));
+    const index = await ProjectIndex.create(root);
+    const initial = await index.initialize();
+    await writeFile(join(root, pkg), '{"name":"restored"}');
+    const failure = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Error('temporary I/O failure'));
+    try {
+      syncBuiltinESMExports();
+      const patch = await index.updatePaths([pkg]);
+      expect(patch.projectDiagnostics).toMatchObject([{ path: pkg, code: 'SHISHAN004' }]);
+      expect(patch.generation).toBe(initial.generation + 1);
+      expect(index.graphMetadata().contents.has(pkg)).toBe(false);
+    } finally {
+      failure.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(await index.pendingInputs()).toEqual([pkg]);
+    const recovered = await index.updatePaths([pkg]);
+    expect(recovered.projectDiagnostics).toEqual([]);
+    expect(recovered.generation).toBe(initial.generation + 2);
+    expect(index.graphMetadata().contents.get(pkg)).toBe('{"name":"restored"}');
+    expect(await index.pendingInputs()).toEqual([]);
+    expect(index.metrics().totalParseOperations).toBe(1);
+  });
+
+  it('reconciles a mixed scope and source batch once without losing newly visible files', async () => {
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-scope-'));
+    const write = (name: string, text: string) => writeFile(join(root, name), text);
+    await write('visible.ts', simpleTs(1));
+    await write('hidden.ts', simpleTs(2));
+    await write('stable.ts', simpleTs(4));
+    await write('.gitignore', 'hidden.ts');
+    const index = await ProjectIndex.create(root);
+    const snapshot = await index.initialize();
+    await write('.gitignore', 'visible.ts');
+    await write('hidden.ts', simpleTs(3));
+    await write('visible.ts', simpleTs(5));
+    await write('package.json', '{"name":"visible"}');
+    const patch = await index.updatePaths(['visible.ts', '.gitignore', 'hidden.ts', 'package.json']);
+    expect(patch.generation).toBe(snapshot.generation + 1);
+    expect(patch.removedFiles).toEqual(['visible.ts']);
+    expect(patch.upsertFiles.map((file) => file.path)).toEqual(['hidden.ts']);
+    expect(patch.metrics.lastUpdate.parsedPaths).toEqual(['hidden.ts']);
+    expect(patch.metrics.lastUpdate.reusedFileCount).toBe(1);
+    expect(index.sourcePath('visible.ts')).toBeUndefined();
+    const rebuilt = await (await ProjectIndex.create(root)).initialize();
+    expect(index.snapshot().files).toEqual(rebuilt.files);
+    expect(index.coverage()).toEqual(rebuilt.coverage);
+  });
+
   it('keeps source positions valid during incremental emoji edits', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-unicode-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-unicode-'));
     const unicodeSource = (emoji: string): string =>
       simpleTs(1).replace('return 1;', 'return "' + emoji + '";');
     await writeFile(join(root, 'unicode.ts'), unicodeSource('😀'));
@@ -329,7 +412,7 @@ describe('ProjectIndex', () => {
   });
 
   it('diagnoses duplicate targets and ids without emitting duplicate IR ids', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-duplicates-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-duplicates-'));
     const duplicateSource = [
       '// @shishan function inspect-value',
       '// @summary Inspect a numeric value',

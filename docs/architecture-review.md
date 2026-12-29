@@ -80,6 +80,8 @@
 
 进度条只衡量计划路径中已有差异的比例。文件改过并不能证明功能已经交付。原来就存在的未提交内容也会出现在工作区差异中。建议在 AI 开始前留一份对比结果，避免把已有改动计入本次任务。可在计划中用 `base` 指定完整的起始提交哈希，MCP 生成计划时会自动填入当前 HEAD。
 
+核对后，图上只标出已确认的依赖增删。以移除 `app → core` 为例，若起点确有导入、当前引用方的相关文件都已查清且没有导入，显示「已观察到」。仍有一个文件导入，或起点本来就没有这条依赖，显示「尚未观察到」。如果关键文件超限或解析失败，展开「证据不足」查看版本、路径和原因。确认新增依赖也需要查清起点。
+
 ## 接入本地 MCP 客户端
 
 先在本仓库运行 `npm ci` 和 `npm run build:packages`。将绝对路径换成本机安装目录和要分析的仓库。在支持 `mcpServers` 的客户端里，配置可以写成下面这样。
@@ -105,6 +107,8 @@
 | 工具 `compare_refs` | 传入 `left`、可选的 `right` 和 `plan`。核对原计划时让 `left` 指向 `plan.base`。按 `nextOffset` 继续取文件与重叠路径，每页 200 条。 |
 
 三个工具都支持 `depth` 和 `module`。默认 `depth: 2` 返回 `structure` 摘要。传入模块 ID 可展开该模块的文件树，`depth: 3` 再包含下一级目录和命名函数。路径行号从 1 开始。指定模块只限定结构详情，对比的文件总数和整体影响范围仍覆盖全项目。
+
+`compare_refs` 的 `dependencyReviews` 列出可见的依赖差异。核对计划时逐条读 `planReview.dependencies` 的 `status`、`reason`、`evidence` 和 `gaps`。只有 `observed` 的兼容布尔值为 true，`pending` 和 `unknown` 均为 false。旧的顶层 `dependencies` 与 `planReview.outsideDependencies` 只含已确认的变化。还要检查 `planReview.unknownDependencies`、两侧的 `incomplete` 和 `gaps`，并沿 `nextOffset` 读到 null。
 
 1. `get_architecture({})` 查模块 ID、子模块和依赖方向。
 2. `get_architecture({"module":"apps/web","depth":3})` 在 `children`、`files` 和 `members` 中找到目标位置。

@@ -6,6 +6,7 @@ import type {
   ProjectNarrativeNode,
   ProjectPatch,
   ProjectSnapshot,
+  ProjectVersion,
   SourceRange
 } from '@shishan/protocol';
 import { moduleId } from '@shishan/protocol/architecture';
@@ -28,12 +29,18 @@ import {
   type UiLocale
 } from './i18n.js';
 import { readStaticData } from './static-data.js';
-import { applyProjectPatch, stateFromSnapshot, type ProjectState } from './store.js';
+import { liveProject, stateFromSnapshot, type ProjectState } from './store.js';
 import { updatePathSummary } from './update-summary.js';
 
 interface Selection {
   path: string;
   narrativeId: string;
+}
+
+interface SourceSelection {
+  range: SourceRange;
+  version?: string;
+  wholeFile?: boolean;
 }
 
 interface DiagnosticEntry {
@@ -84,10 +91,7 @@ export default function App() {
   const { page, flow: flowId = '', step: openStep = '', graph: graphMode = false } = route;
   const inReader = page === 'reader';
   const [hasGit, setHasGit] = useState(true);
-  const [architectureSource, setArchitectureSource] = useState<{
-    range: SourceRange;
-    wholeFile: boolean;
-  }>();
+  const [architectureSource, setArchitectureSource] = useState<SourceSelection>();
   const view: WorkspaceView =
     project?.projectNarrative?.flows.length && !route.functions ? 'overview' : 'functions';
   const [locale, setLocale] = useState<UiLocale>(initialLocale);
@@ -97,13 +101,15 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(!narrowScreen);
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const [selection, setSelection] = useState<Selection>();
-  const [sourceRange, setSourceRange] = useState<SourceRange>();
+  const [readerSource, setReaderSource] = useState<SourceSelection>();
+  const setSourceRange = useCallback((range?: SourceRange) => {
+    setReaderSource(range && { range, version: project?.files.get(range.path)?.contentHash });
+  }, [project?.files]);
   const [connected, setConnected] = useState(Boolean(STATIC_DATA));
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const projectRef = useRef<ProjectState | undefined>(project);
-  const pendingPatchesRef = useRef<ProjectPatch[]>([]);
+  const [recovery, setRecovery] = useState(0);
   const projectNodeTrigger = useRef<HTMLElement | null>(null);
   const t = useCallback(
     (key: MessageKey, values?: MessageValues) => translate(locale, key, values),
@@ -120,71 +126,53 @@ export default function App() {
   }, [locale]);
 
   useEffect(() => {
-    projectRef.current = project;
-  }, [project]);
-
-  useEffect(() => {
-    if (STATIC_DATA) {
-      return;
-    }
-    let disposed = false;
-    const loadSnapshot = async (): Promise<void> => {
-      try {
-        const response = await fetch('/api/project');
+    if (STATIC_DATA) return;
+    let online = false;
+    const updates = liveProject(
+      async (signal) => {
+        setConnected(false);
+        const response = await fetch('/api/project', { signal, cache: 'no-store' });
         if (!response.ok) {
           throw new Error('Project request failed with ' + response.status + '.');
         }
-        const snapshot = (await response.json()) as ProjectSnapshot;
-        if (!disposed) {
-          let next = stateFromSnapshot(snapshot);
-          if (projectRef.current && projectRef.current.generation > next.generation) {
-            next = projectRef.current;
-          }
-          for (const patch of pendingPatchesRef.current.sort(
-            (left, right) => left.generation - right.generation
-          )) {
-            next = applyProjectPatch(next, patch);
-          }
-          pendingPatchesRef.current = [];
-          projectRef.current = next;
-          setProject(next);
-          setError('');
+        return response.json() as Promise<ProjectSnapshot>;
+      },
+      (next, recovered) => {
+        if (recovered) {
+          setArchitectureSource(undefined);
+          setSourceRange(undefined);
+          setRecovery((count) => count + 1);
         }
-      } catch (reason) {
-        if (!disposed) {
-          setError(reason instanceof Error ? reason.message : String(reason));
-        }
+        setProject(next);
+        setConnected(online);
+        setError('');
+      },
+      (reason) => {
+        setConnected(false);
+        setError(reason instanceof Error ? reason.message : String(reason));
       }
-    };
+    );
 
     const events = new EventSource('/api/events');
     events.addEventListener('ready', (event) => {
+      online = true;
       setConnected(true);
-      const ready = JSON.parse((event as MessageEvent<string>).data) as {
-        generation: number;
-      };
-      if (projectRef.current && ready.generation > projectRef.current.generation) {
-        void loadSnapshot();
-      }
+      void updates.ready(JSON.parse((event as MessageEvent<string>).data) as ProjectVersion);
+    });
+    events.addEventListener('heartbeat', (event) => {
+      void updates.heartbeat(JSON.parse((event as MessageEvent<string>).data) as ProjectVersion);
     });
     events.addEventListener('patch', (event) => {
-      const patch = JSON.parse((event as MessageEvent<string>).data) as ProjectPatch;
-      const current = projectRef.current;
-      if (!current) {
-        pendingPatchesRef.current.push(patch);
-        return;
-      }
-      const next = applyProjectPatch(current, patch);
-      projectRef.current = next;
-      setProject(next);
+      void updates.patch(JSON.parse((event as MessageEvent<string>).data) as ProjectPatch);
     });
     events.onerror = () => {
+      online = false;
       setConnected(false);
     };
-    void loadSnapshot();
+    void updates.start();
 
     return () => {
-      disposed = true;
+      updates.close();
       events.close();
     };
   }, []);
@@ -231,8 +219,6 @@ export default function App() {
   }, [filter, narratedFiles]);
   const displayedFiles = files.slice(0, 500);
   const narrative = project ? findNarrative(project, selection) : undefined;
-  const selectedVersion =
-    project && selection ? project.files.get(selection.path)?.contentHash : undefined;
   const projectFlows = project?.projectNarrative?.flows ?? [];
   const activeFlow = useMemo(() => {
     const story = project?.projectNarrative;
@@ -290,12 +276,6 @@ export default function App() {
   }, [files, project, selection, view]);
 
   useEffect(() => {
-    if (view === 'functions' && narrative && selectedVersion) {
-      setSourceRange((current) => (current ? narrative.source : undefined));
-    }
-  }, [narrative?.id, selectedVersion, view]);
-
-  useEffect(() => {
     const narrow = window.matchMedia('(max-width: 760px)');
     const resize = () => {
       setNarrowScreen(narrow.matches);
@@ -330,9 +310,6 @@ export default function App() {
   const selectNarrative = useCallback((path: string, item: NarrativeNode): void => {
     setSelection({ path, narrativeId: item.id });
     setSourceRange(undefined);
-  }, []);
-  const selectSource = useCallback((range: SourceRange): void => {
-    setSourceRange(range);
   }, []);
   const inspectProjectNode = useCallback(
     (node: ProjectNarrativeNode): void => {
@@ -391,7 +368,7 @@ export default function App() {
         setSourceRange(diagnostic.range);
       }
     },
-    [project?.projectNarrative, selectNarrative, update]
+    [project?.projectNarrative, selectNarrative, setSourceRange, update]
   );
 
   if (!project) {
@@ -419,7 +396,7 @@ export default function App() {
       </select>
     </label>
   );
-  const showSource = Boolean(sourceRange);
+  const showSource = Boolean(readerSource);
   const selectFlow = (id: string) => {
     if (id !== activeFlow?.id) {
       update({ flow: id, step: '', graph: false });
@@ -435,7 +412,12 @@ export default function App() {
 
   return (
     <I18nProvider locale={locale}>
-      <div className="app-shell">
+      <div
+        className="app-shell"
+        data-session-id={project.sessionId}
+        data-generation={project.generation}
+        data-file-count={project.files.size}
+      >
         <header className="topbar">
           <div className="brand">
             <button
@@ -506,13 +488,17 @@ export default function App() {
 
         {!STATIC_DATA && (
           <ArchitectureView
+            recovery={recovery}
+            version={project}
+            files={project.files}
             locale={locale}
             route={route}
             update={update}
             depth={navigation.depth}
             onGit={setHasGit}
-            onRead={(path, line, endLine) =>
+            onRead={(path, line, endLine, version) =>
               setArchitectureSource({
+                version,
                 wholeFile: !line,
                 range: {
                   path,
@@ -534,7 +520,8 @@ export default function App() {
               key={architectureSource.range.path + ':' + architectureSource.range.start.line}
               wholeFile={architectureSource.wholeFile}
               range={architectureSource.range}
-              version={project.files.get(architectureSource.range.path)?.contentHash}
+              version={architectureSource.version}
+              currentVersion={project.files.get(architectureSource.range.path)?.contentHash}
               onClose={() => setArchitectureSource(undefined)}
             />
           </div>
@@ -823,7 +810,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     key={detail.id}
-                                    onClick={() => selectSource(detail.source)}
+                                    onClick={() => setSourceRange(detail.source)}
                                   >
                                     <code>L{detail.source.start.line + 1}</code> {detail.summary}
                                   </button>
@@ -880,10 +867,10 @@ export default function App() {
                   </button>
                 </div>
                 {narrative.children.length ? (
-                  <NarrativeGraph narrative={narrative} onSelectSource={selectSource} />
+                  <NarrativeGraph narrative={narrative} onSelectSource={setSourceRange} />
                 ) : (
                   <div key={narrative.id} className="function-reading">
-                    <NarrativeContent node={narrative} onSelectSource={selectSource} inline />
+                    <NarrativeContent node={narrative} onSelectSource={setSourceRange} inline />
                   </div>
                 )}
               </>
@@ -903,16 +890,17 @@ export default function App() {
                   setSourceRange(undefined);
                 }}
                 onClose={closeProjectNode}
-                onSelectSource={selectSource}
+                onSelectSource={setSourceRange}
                 onOpenFunction={openProjectFunction}
               />
             ) : null}
           </main>
 
-          {showSource ? (
+          {readerSource ? (
             <SourcePanel
-              range={sourceRange}
-              version={sourceRange ? project.files.get(sourceRange.path)?.contentHash : undefined}
+              range={readerSource.range}
+              version={readerSource.version}
+              currentVersion={project.files.get(readerSource.range.path)?.contentHash}
               staticSources={STATIC_DATA?.sources}
               staticMode={Boolean(STATIC_DATA)}
               onClose={() => setSourceRange(undefined)}

@@ -1,7 +1,8 @@
-import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fixtureDirectory } from '../../../scripts/fixture-directory.mjs';
 import { ProjectIndex } from '@shishan/core';
 import {
   applyAnnotationPlan,
@@ -38,7 +39,7 @@ function approveAll(plan: Awaited<ReturnType<typeof createAnnotationPlan>>): voi
 
 describe('review-gated annotation plans', () => {
   it('keeps generated intent blank and performs a no-write dry run', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-dry-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-dry-'));
     const path = join(root, 'workflow.ts');
     await writeFile(path, typescriptSource);
     const plan = await createAnnotationPlan(root);
@@ -62,7 +63,7 @@ describe('review-gated annotation plans', () => {
   });
 
   it('writes only approved summaries and verifies that they bind', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-write-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-write-'));
     const path = join(root, 'workflow.py');
     await writeFile(path, pythonSource);
     const plan = await createAnnotationPlan(root);
@@ -85,7 +86,7 @@ describe('review-gated annotation plans', () => {
   });
 
   it('prevalidates every file so stale source causes no partial writes', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-stale-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-stale-'));
     const tsPath = join(root, 'workflow.ts');
     const pyPath = join(root, 'workflow.py');
     await writeFile(tsPath, typescriptSource);
@@ -101,7 +102,7 @@ describe('review-gated annotation plans', () => {
   });
 
   it('rejects edited insertion coordinates and multiline field injection', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-tamper-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-tamper-'));
     await writeFile(join(root, 'workflow.ts'), typescriptSource);
     const moved = await createAnnotationPlan(root);
     approveAll(moved);
@@ -121,8 +122,8 @@ describe('review-gated annotation plans', () => {
   });
 
   it('rejects an output directory symlink that escapes the project root', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-root-'));
-    const outside = await mkdtemp(join(tmpdir(), 'shishan-plan-outside-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-root-'));
+    const outside = await fixtureDirectory(join(tmpdir(), 'shishan-plan-outside-'));
     await writeFile(join(root, 'workflow.ts'), typescriptSource);
     await symlink(outside, join(root, '.shishan'));
     const plan = await createAnnotationPlan(root);
@@ -136,7 +137,7 @@ describe('review-gated annotation plans', () => {
   });
 
   it('does not overwrite an existing review plan', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-existing-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-existing-'));
     await writeFile(join(root, 'workflow.ts'), typescriptSource);
     const plan = await createAnnotationPlan(root);
     await writeAnnotationPlan(root, '.shishan/annotation-plan.json', plan);
@@ -147,7 +148,7 @@ describe('review-gated annotation plans', () => {
   });
 
   it('rejects an approved id that collides with an existing function narrative', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'shishan-plan-id-'));
+    const root = await fixtureDirectory(join(tmpdir(), 'shishan-plan-id-'));
     await writeFile(
       join(root, 'workflow.ts'),
       [

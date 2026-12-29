@@ -200,9 +200,14 @@ export interface IndexMetrics {
   lastUpdate: UpdateMetrics;
 }
 
-export interface ProjectSnapshot {
-  protocolVersion: typeof PROTOCOL_VERSION;
+export interface ProjectVersion {
+  /** Absent on legacy exports and live payloads produced before session tracking. */
+  sessionId?: string;
   generation: number;
+}
+
+export interface ProjectSnapshot extends ProjectVersion {
+  protocolVersion: typeof PROTOCOL_VERSION;
   rootName: string;
   projectNarrative: ProjectNarrative | null;
   projectDiagnostics: Diagnostic[];
@@ -211,9 +216,10 @@ export interface ProjectSnapshot {
   metrics: IndexMetrics;
 }
 
-export interface ProjectPatch {
+export interface ProjectPatch extends ProjectVersion {
   protocolVersion: typeof PROTOCOL_VERSION;
-  generation: number;
+  /** Generation to which this delta applies, within the same session. */
+  baseGeneration?: number;
   projectNarrativeChanged: boolean;
   projectNarrative?: ProjectNarrative | null;
   projectDiagnostics?: Diagnostic[];

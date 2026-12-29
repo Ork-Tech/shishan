@@ -6,6 +6,7 @@ export default defineConfig({
       'packages/**/*.test.ts',
       'apps/**/*.test.ts',
       'apps/**/*.test.tsx',
+      'scripts/**/*.test.ts',
       'tests/**/*.test.ts'
     ],
     testTimeout: 15_000,

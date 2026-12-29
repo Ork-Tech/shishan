@@ -585,6 +585,10 @@
         "protocolVersion": {
           "const": "shishan/v1.2"
         },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
         "generation": {
           "type": "integer",
           "minimum": 0
@@ -625,6 +629,10 @@
     "projectPatch": {
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "sessionId": ["baseGeneration"],
+        "baseGeneration": ["sessionId"]
+      },
       "required": [
         "protocolVersion",
         "generation",
@@ -637,6 +645,14 @@
       "properties": {
         "protocolVersion": {
           "const": "shishan/v1.2"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseGeneration": {
+          "type": "integer",
+          "minimum": 0
         },
         "generation": {
           "type": "integer",

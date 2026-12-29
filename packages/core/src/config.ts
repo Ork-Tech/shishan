@@ -22,42 +22,54 @@ function cloneDefaultConfig(): ShiShanConfig {
   };
 }
 
-function stringArray(value: unknown, fallback: string[]): string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-    ? value
-    : fallback;
+function patterns(input: unknown, fallback: string[]): string[] {
+  if (input === undefined) return fallback;
+  if (!Array.isArray(input)) throw Error('Expected a list of file patterns.');
+  for (const pattern of input) {
+    if (typeof pattern !== 'string' || !pattern.trim() ||
+        pattern.split(/[\\/]/).includes('..') || /^(?:[A-Za-z]:|[\\/])/.test(pattern)) {
+      throw Error('Expected project-relative file patterns.');
+    }
+    // Compile before replacing the effective filter, including in empty workspaces.
+    micromatch.makeRe(pattern, { dot: true });
+  }
+  return input;
+}
+
+export function parseConfig(text?: string): ShiShanConfig {
+  const fallback = cloneDefaultConfig();
+  if (text === undefined) return fallback;
+  const raw = JSON.parse(text) as Partial<ShiShanConfig>;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected a JSON object.');
+  return {
+    protocol: PROTOCOL_VERSION,
+    include: patterns(raw.include, fallback.include),
+    exclude: patterns(raw.exclude, fallback.exclude),
+    server: {
+      host:
+        typeof raw.server?.host === 'string'
+          ? raw.server.host
+          : fallback.server.host,
+      port:
+        Number.isInteger(raw.server?.port) &&
+        Number(raw.server?.port) > 0 &&
+        Number(raw.server?.port) < 65_536
+          ? Number(raw.server?.port)
+          : fallback.server.port
+    }
+  };
 }
 
 export async function loadConfig(root: string): Promise<ShiShanConfig> {
-  const fallback = cloneDefaultConfig();
   try {
-    const raw = JSON.parse(
-      await readFile(join(root, CONFIG_FILE), 'utf8')
-    ) as Partial<ShiShanConfig>;
-    return {
-      protocol: PROTOCOL_VERSION,
-      include: stringArray(raw.include, fallback.include),
-      exclude: stringArray(raw.exclude, fallback.exclude),
-      server: {
-        host:
-          typeof raw.server?.host === 'string'
-            ? raw.server.host
-            : fallback.server.host,
-        port:
-          Number.isInteger(raw.server?.port) &&
-          Number(raw.server?.port) > 0 &&
-          Number(raw.server?.port) < 65_536
-            ? Number(raw.server?.port)
-            : fallback.server.port
-      }
-    };
+    return parseConfig(await readFile(join(root, CONFIG_FILE), 'utf8'));
   } catch (error) {
     const code =
       typeof error === 'object' && error && 'code' in error
         ? String(error.code)
         : '';
     if (code === 'ENOENT') {
-      return fallback;
+      return cloneDefaultConfig();
     }
     throw new Error(
       'Could not read ' +
@@ -70,7 +82,8 @@ export async function loadConfig(root: string): Promise<ShiShanConfig> {
 
 export async function discoverSourcePaths(
   root: string,
-  config: ShiShanConfig
+  config: ShiShanConfig,
+  filter?: (path: string) => boolean
 ): Promise<string[]> {
   const paths = await fg(config.include, {
     cwd: root,
@@ -81,7 +94,7 @@ export async function discoverSourcePaths(
     ignore: config.exclude
   });
 
-  const accepts = await createSourcePathFilter(root, config);
+  const accepts = filter ?? await createSourcePathFilter(root, config);
   return paths
     .filter(accepts)
     .sort((left, right) => left.localeCompare(right));
@@ -101,13 +114,17 @@ export async function createSourcePathFilter(
   root: string,
   config: ShiShanConfig
 ): Promise<(path: string) => boolean> {
-  let gitignore: ReturnType<typeof ignore> | undefined;
+  let text: string | undefined;
   try {
-    gitignore = ignore().add(await readFile(join(root, '.gitignore'), 'utf8'));
-  } catch {
-    gitignore = undefined;
+    text = await readFile(join(root, '.gitignore'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
+  return sourcePathFilter(config, text);
+}
 
+export function sourcePathFilter(config: ShiShanConfig, text?: string) {
+  const gitignore = text === undefined ? undefined : ignore().add(text);
   return (path: string): boolean => {
     const normalized = path.replaceAll('\\', '/');
     return (

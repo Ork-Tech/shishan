@@ -1,27 +1,31 @@
+import { isUtf8 } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import { posix, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
   ARCHITECTURE_FILE,
   MAX_SOURCE_BYTES,
+  MAX_GRAPH_BYTES,
+  MAX_GRAPH_FILES as MAX_FILES,
+  metadataPaths,
   buildArchitecture,
   createSourcePathFilter,
   discoverSourcePaths,
-  loadConfig
+  loadConfig,
+  type ProjectIndex
 } from '@shishan/core';
 import {
   changedPaths,
-  moduleId,
   validProjectPath,
   type Architecture,
   type Comparison,
   type FileChange,
   type Revision,
+  type ScanGap,
   type WorkspaceArchitecture
 } from '@shishan/protocol/architecture';
 
-const MAX_GRAPH_BYTES = 24 * 1024 * 1024;
-const MAX_FILES = 3000;
+export class DirectoryChanged extends Error {}
 const MAX_OUTPUT = 32 * 1024 * 1024;
 const HASH = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
@@ -65,57 +69,100 @@ async function revision(root: string, name: string): Promise<Revision & { sha: s
   return { name, sha };
 }
 
-function metadataPaths(paths: string[]) {
-  return [
-    ...new Set([
-      ARCHITECTURE_FILE,
-      ...paths.map((file) => posix.join(moduleId(file), 'package.json'))
-    ])
-  ];
+function exceedsLimit(bytes: number, total: number, count: number) {
+  if (bytes > MAX_SOURCE_BYTES) return 'too-large';
+  if (count >= MAX_FILES || total + bytes > MAX_GRAPH_BYTES) return 'budget';
 }
 
-async function workspace(root: string): Promise<Architecture> {
+async function workspace(root: string, expected: string[] = [], index?: ProjectIndex): Promise<Architecture> {
   const canonical = await realpath(root);
-  const paths = (await discoverSourcePaths(root, await loadConfig(root))).filter(validProjectPath);
-  const contents = new Map<string, string>();
-  let size = 0;
-  for (const path of [...metadataPaths(paths), ...paths]) {
-    if (contents.size >= MAX_FILES || size >= MAX_GRAPH_BYTES) break;
+  const live = index?.root === resolve(root) ? index : undefined;
+  const paths = (live ? await live.sourcePaths() : await discoverSourcePaths(root, await loadConfig(root)))
+    .filter(validProjectPath);
+  const { contents, ...budget } = live?.graphMetadata() ??
+    { contents: new Map<string, string>(), size: 0, count: 0 };
+  const gaps = new Map<string, ScanGap['reason']>();
+  const sources = new Set(paths);
+  for (const path of expected) if (!sources.has(path)) gaps.set(path, 'missing');
+  let { size, count } = budget;
+  for (const path of live ? paths : [...metadataPaths(paths), ...paths]) {
+    const skip = (reason: ScanGap['reason']) => {
+      if (sources.has(path)) gaps.set(path, reason);
+    };
+    if (count >= MAX_FILES || size >= MAX_GRAPH_BYTES) {
+      skip('budget');
+      continue;
+    }
     try {
       const absolute = resolve(canonical, path);
-      if ((await realpath(absolute)) !== absolute) continue;
-      const stat = await lstat(absolute);
-      if (!stat.isFile() || stat.size > MAX_SOURCE_BYTES || size + stat.size > MAX_GRAPH_BYTES)
+      if ((await realpath(absolute)) !== absolute) {
+        if (live) throw new DirectoryChanged();
+        skip('unreadable');
         continue;
+      }
+      const stat = await lstat(absolute, { bigint: true });
+      const cached = live?.indexedSource(path, stat);
+      if (live && !cached) throw new DirectoryChanged();
+      const limit = exceedsLimit(Number(stat.size), size, count);
+      if (!stat.isFile() || limit) {
+        skip(limit ?? 'unreadable');
+        continue;
+      }
+      if (cached) {
+        if (cached.gap) skip(cached.gap);
+        else if (cached.text !== undefined) contents.set(path, cached.text);
+        else throw new DirectoryChanged();
+        if (cached.gap !== 'unreadable') {
+          size += Number(stat.size);
+          count++;
+        }
+        continue;
+      }
       const bytes = await readFile(absolute);
+      const changed = exceedsLimit(bytes.length, size, count);
       size += bytes.length;
-      if (bytes.length <= MAX_SOURCE_BYTES && size <= MAX_GRAPH_BYTES)
-        contents.set(path, bytes.toString());
-    } catch {
-      /* Missing metadata is optional. Unreadable source files are listed in skipped. */
+      count++;
+      if (changed) skip(changed);
+      else if (!isUtf8(bytes)) skip('binary');
+      else contents.set(path, bytes.toString('utf8'));
+    } catch (error) {
+      if (error instanceof DirectoryChanged || (live && !live.file(path)?.contentHash.startsWith('analysis-failure:')))
+        throw new DirectoryChanged();
+      skip('unreadable');
     }
   }
-  return buildArchitecture(paths, contents);
+  return live
+    ? live.buildArchitecture(paths, contents, gaps)
+    : buildArchitecture(paths, contents, undefined, gaps);
 }
 
 // @shishan function architecture-at-commit
-// @summary 先获取指定提交的文件清单，再按对象哈希批量读取普通文件。两个版本分别解析，历史视图不会读到当前工作区的实现。
+// @summary 从指定提交批量读取普通文件，单独记录超限、无法读取和非 UTF-8 的源码。历史分析独立于工作区索引。
 async function atCommit(root: string, sha: string, layout?: string): Promise<Architecture> {
   const accepts = await createSourcePathFilter(root, await loadConfig(root));
   const tree = (await git(root, ['ls-tree', '-rlz', sha, '--', '.'])).toString();
   const blobs = new Map<string, { id: string; size: number }>();
+  const gaps = new Map<string, ScanGap['reason']>();
   for (const record of tree.split('\0')) {
     const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/.exec(record);
     if (match && validProjectPath(match[3]))
       blobs.set(match[3], { id: match[1]!, size: Number(match[2]) });
+    else if (record.startsWith('120000 ')) {
+      const path = record.slice(record.indexOf('\t') + 1);
+      if (validProjectPath(path) && accepts(path)) gaps.set(path, 'missing');
+    }
   }
   const paths = [...blobs.keys()].filter(accepts).sort((a, b) => a.localeCompare(b));
   const queue: { id: string; path: string; size: number }[] = [];
   let total = 0;
   for (const path of [...metadataPaths(paths), ...paths]) {
-    if (queue.length >= MAX_FILES) break;
     const blob = blobs.get(path);
-    if (!blob || blob.size > MAX_SOURCE_BYTES || total + blob.size > MAX_GRAPH_BYTES) continue;
+    if (!blob) continue;
+    const limit = exceedsLimit(blob.size, total, queue.length);
+    if (limit) {
+      if (accepts(path)) gaps.set(path, limit);
+      continue;
+    }
     queue.push({ path, ...blob });
     total += blob.size;
   }
@@ -135,11 +182,13 @@ async function atCommit(root: string, sha: string, layout?: string): Promise<Arc
         buffer[end + size + 1] !== 10
       )
         throw Error('Incomplete Git object data');
-      contents.set(path, buffer.toString('utf8', end + 1, end + 1 + size));
+      const bytes = buffer.subarray(end + 1, end + 1 + size);
+      if (isUtf8(bytes)) contents.set(path, bytes.toString('utf8'));
+      else if (accepts(path)) gaps.set(path, 'binary');
       offset = end + 2 + size;
     }
   }
-  return buildArchitecture(paths, contents, layout);
+  return buildArchitecture(paths, contents, layout, gaps);
 }
 
 async function displayLayout(root: string) {
@@ -147,14 +196,17 @@ async function displayLayout(root: string) {
     const path = resolve(await realpath(root), ARCHITECTURE_FILE);
     if ((await realpath(path)) !== path) return;
     const stat = await lstat(path);
-    if (stat.isFile() && stat.size <= MAX_SOURCE_BYTES) return await readFile(path, 'utf8');
+    if (stat.isFile() && stat.size <= MAX_SOURCE_BYTES) {
+      const bytes = await readFile(path);
+      if (bytes.length <= MAX_SOURCE_BYTES && isUtf8(bytes)) return bytes.toString('utf8');
+    }
   } catch {
     /* Repositories without a layout use the source directories. */
   }
 }
 
-export async function describeWorkspace(root: string): Promise<WorkspaceArchitecture> {
-  const graph = await workspace(root);
+export async function describeWorkspace(root: string, index?: ProjectIndex): Promise<WorkspaceArchitecture> {
+  const graph = await workspace(root, [], index);
   const head = await revision(root, 'HEAD').catch(() => null);
   if (!head) return { graph, head: null, branches: [] };
   const current = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).toString().trim();
@@ -217,7 +269,7 @@ async function fileChanges(root: string, left: string, right?: string) {
 
 // @shishan function compare-architecture
 // @label 核对两次提交的改动
-// @summary 先把分支固定为提交，再对比文件和模块依赖。共同起点唯一时，分别列出两侧从起点到当前版本改动的文件。
+// @summary 固定提交后对比文件和依赖。核对工作区时，只有 Git 记录删除或移走的旧路径才能从预期文件中排除。
 // @note 右侧省略时读取工作区，包含 Git 未忽略的新文件。
 export async function compareArchitecture(
   root: string,
@@ -229,12 +281,20 @@ export async function compareArchitecture(
   const changes = await fileChanges(root, left.sha, right.sha ?? undefined);
   const layout = await displayLayout(root);
   const before = await atCommit(root, left.sha, layout);
+  const deleted = new Set(
+    changes.flatMap((change) =>
+      change.previous ? [change.previous] : change.status === 'D' ? [change.path] : []
+    )
+  );
   const after =
     right.sha === left.sha
       ? before
       : right.sha
         ? await atCommit(root, right.sha, layout)
-        : await workspace(root);
+        : await workspace(
+            root,
+            before.modules.flatMap((m) => m.files).filter((p) => !deleted.has(p))
+          );
   const pair = { left, right, changes, before, after };
   if (!right.sha)
     return {

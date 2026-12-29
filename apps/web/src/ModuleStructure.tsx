@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FileAnalysis } from '@shishan/protocol';
 import {
   changeCount,
   fileCount,
@@ -9,7 +10,7 @@ import {
   type TreeFile
 } from '@shishan/protocol/structure';
 
-export type OpenCode = (path: string, line?: number, endLine?: number) => void;
+export type OpenCode = (path: string, line?: number, endLine?: number, version?: string) => void;
 const labels = {
   added: ['新增', 'Added'],
   modified: ['修改', 'Edited'],
@@ -41,24 +42,38 @@ export function Summary({ counts, zh }: { counts: Counts; zh: boolean }) {
 
 interface TreeProps {
   tree: ModuleTree;
+  contentHashes?: Readonly<Record<string, string>>;
+  files?: ReadonlyMap<string, Pick<FileAnalysis, 'contentHash'>>;
   zh: boolean;
   onRead?: OpenCode;
   readable: Set<string>;
 }
 function FileRow({
   file,
+  contentHash,
+  currentHash,
   changesOnly,
   root,
   zh,
   onRead
 }: {
   file: TreeFile;
+  contentHash?: string;
+  currentHash?: string;
   changesOnly: boolean;
   root: string;
   zh: boolean;
   onRead?: OpenCode;
 }) {
   const path = root === '.' ? file.path : file.path.slice(root.length + 1);
+  // The outline owns its coordinates and hash. A newer index can only invalidate them.
+  const stale = !!onRead && (!contentHash || contentHash !== currentHash);
+  const version = {
+    'data-path': file.path,
+    'data-content-hash': contentHash,
+    'data-index-content-hash': currentHash
+  };
+  const readFile = () => onRead?.(file.path, undefined, undefined, contentHash);
   const target = file.previous
     ? file.previous + ' → ' + file.path
     : file.movedTo
@@ -73,21 +88,22 @@ function FileRow({
   );
   if (!members?.length)
     return onRead ? (
-      <button type="button" className="tree-path" onClick={() => onRead(file.path)}>
+      <button type="button" className="tree-path tree-file" {...version} onClick={readFile}>
         {body}
       </button>
     ) : (
-      <div className="tree-path">{body}</div>
+      <div className="tree-path tree-file" {...version}>{body}</div>
     );
   return (
     <details
       className="tree-file"
+      {...version}
       open={file.change === 'modified' && members.length <= 6 && members.some((m) => m.change)}
     >
       <summary>{body}</summary>
       <div className="tree-members">
         {onRead && (
-          <button type="button" onClick={() => onRead(file.path)}>
+          <button type="button" onClick={readFile}>
             {zh ? '打开文件' : 'Open file'}
           </button>
         )}
@@ -95,13 +111,17 @@ function FileRow({
           const text = (
             <>
               <span>
-                {name} <small>L{line}</small>
+                {name} <small>{stale ? (zh ? '已变更，请刷新' : 'Changed, refresh') : 'L' + line}</small>
               </span>
               <Delta change={change} zh={zh} />
             </>
           );
           return onRead && change !== 'removed' ? (
-            <button key={i} type="button" onClick={() => onRead(file.path, line, endLine)}>
+            <button
+              key={contentHash + ':' + i}
+              type="button"
+              onClick={() => onRead(file.path, line, endLine, contentHash)}
+            >
               {text}
             </button>
           ) : (
@@ -124,7 +144,7 @@ function hasUnchanged(node: Section): boolean {
   );
 }
 
-export function ModuleStructure({ tree, zh, onRead, readable }: TreeProps) {
+export function ModuleStructure({ tree, contentHashes, files, zh, onRead, readable }: TreeProps) {
   const [all, setAll] = useState(false);
   const changed = changeCount(tree.counts);
   const filter = !!changed && !all;
@@ -147,6 +167,8 @@ export function ModuleStructure({ tree, zh, onRead, readable }: TreeProps) {
               root={tree.id}
               zh={zh}
               file={file}
+              contentHash={contentHashes?.[file.path]}
+              currentHash={files?.get(file.path)?.contentHash}
               onRead={
                 readable.has(file.path) && !file.movedTo && file.change !== 'removed'
                   ? onRead

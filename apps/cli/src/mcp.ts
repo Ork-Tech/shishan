@@ -5,6 +5,7 @@ import { moduleStructure, compactStructure } from '@shishan/protocol/structure';
 import {
   changedPaths,
   dependencyChanges,
+  dependencyReviews,
   impact,
   parseChangePlan,
   reviewPlan,
@@ -74,7 +75,7 @@ function compact(graph: Architecture) {
 }
 
 // @shishan function serve-architecture-mcp
-// @summary 让本地 AI 在编码前预览计划中的文件和模块依赖，改完后可用实际 Git 差异复核。工具限定在启动目录，返回路径和依赖依据。
+// @summary 本地 AI 可预览计划，再用 Git 差异逐项核对。依赖变化缺少证据时，结果标明涉及的版本、路径和原因。
 export async function serveMcp(root: string, port: number) {
   const server = new McpServer({ name: 'shishan', version: '0.1.0' });
   server.registerPrompt(
@@ -172,7 +173,7 @@ export async function serveMcp(root: string, port: number) {
     'compare_refs',
     {
       description:
-        'Compare two local Git branches or commit hashes without checkout. Omit right for the working tree including untracked files. Optionally check a preview_change plan against this comparison. Counts measure changed paths, not completion.',
+        'Compare local refs without checkout. Omit right for the working tree including untracked files. Check a preview_change plan using planReview. Only observed dependency changes are confirmed. Inspect unknown gaps and follow nextOffset for all paths.',
       inputSchema: {
         left: z.string().min(1),
         right: z.string().min(1).optional(),
@@ -214,16 +215,11 @@ export async function serveMcp(root: string, port: number) {
         direct: scope.direct.filter((id) => ids.has(id)),
         review: scope.review,
         dependencies: edits,
+        dependencyReviews: dependencyReviews(before, after),
         incomplete: { left: before.skipped, right: after.skipped },
+        gaps: { left: before.scan?.gaps, right: after.scan?.gaps },
         ...(plan && {
-          planReview: reviewPlan(parseChangePlan(plan), {
-            ...refs,
-            changes,
-            leftChanges,
-            rightChanges,
-            before,
-            after
-          })
+          planReview: reviewPlan(parseChangePlan(plan), comparison)
         })
       });
     }

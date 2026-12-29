@@ -15,6 +15,7 @@ import {
   type SymbolInfo
 } from '@shishan/protocol';
 import { extractCommentTokens } from './comments.js';
+import { recordExports } from './function-exports.js';
 import {
   getLanguageDefinition,
   isFunctionNode,
@@ -846,5 +847,6 @@ export function analyzeTree(options: AnalyzeTreeOptions): FileAnalysis {
     syntaxError: tree.rootNode.hasError
   };
   implementationFingerprints.set(analysis, fingerprints);
+  recordExports(analysis, tree.rootNode, narrativeByFunctionNode);
   return analysis;
 }

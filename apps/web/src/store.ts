@@ -5,12 +5,12 @@ import type {
   ProjectCoverage,
   ProjectNarrative,
   ProjectPatch,
-  ProjectSnapshot
+  ProjectSnapshot,
+  ProjectVersion
 } from '@shishan/protocol';
 
-export interface ProjectState {
+export interface ProjectState extends ProjectVersion {
   rootName: string;
-  generation: number;
   projectNarrative: ProjectNarrative | null;
   projectDiagnostics: readonly Diagnostic[];
   files: ReadonlyMap<string, FileAnalysis>;
@@ -19,12 +19,13 @@ export interface ProjectState {
 }
 
 // @shishan function initialize-page-state
-// @summary 用一次完整的项目分析结果建立页面状态，让用户首次打开时就能浏览已有的代码说明。
+// @summary 从完整快照建立页面状态，记录索引会话和代数。首次打开和重连恢复都以快照里的文件清单为准。
 // @input snapshot 本地服务或静态导出提供的完整分析结果。
 // @output 按文件路径查找说明的页面状态，以及当前版本、覆盖情况和项目总览。
 export function stateFromSnapshot(snapshot: ProjectSnapshot): ProjectState {
   return {
     rootName: snapshot.rootName,
+    sessionId: snapshot.sessionId,
     generation: snapshot.generation,
     projectNarrative: snapshot.projectNarrative,
     projectDiagnostics: snapshot.projectDiagnostics,
@@ -36,20 +37,26 @@ export function stateFromSnapshot(snapshot: ProjectSnapshot): ProjectState {
 
 // @shishan function apply-live-update
 // @label 更新页面上的代码说明
-// @summary 把新到达的分析结果合入页面，让用户看到变化后的代码说明，同时保留未变化文件的分析对象。
+// @summary 只合并同一会话中紧接当前代数的补丁，未变化的文件继续使用原分析对象。
 // @input state 页面当前保存的项目分析状态。
 // @input patch 同一本地服务发来的新版本结果，包含要替换和移除的文件记录。
-// @output 更新后的页面状态；版本相同或更旧时直接返回原状态。
+// @output 补丁不能接续当前版本时返回原状态，由连接端决定是否重取完整快照。
 // @note 只合并分析结果，不读取源码，也不判断自然语言说明是否准确。
 export function applyProjectPatch(
   state: ProjectState,
   patch: ProjectPatch
 ): ProjectState {
   // @shishan branch ignore-old-update
-  // @label 忽略相同或更旧的版本
-  // @summary 忽略版本相同或更旧的结果，避免页面退回已经看过的旧状态。
-  // @condition 收到的版本号不大于页面当前版本号。
-  if (patch.generation <= state.generation) {
+  // @label 核对补丁的会话和起点
+  // @summary 会话变化、缺代或起点不符时保留当前内容。旧版双方都没有会话标识时只接收连续的下一代。
+  // @condition 补丁无法从当前页面的版本直接接续。
+  if (
+    patch.sessionId !== state.sessionId ||
+    patch.generation !== state.generation + 1 ||
+    (state.sessionId !== undefined
+      ? patch.baseGeneration !== state.generation
+      : patch.baseGeneration !== undefined)
+  ) {
     return state;
   }
   // @shishan detail keep-previous-state
@@ -82,5 +89,75 @@ export function applyProjectPatch(
     files,
     coverage: patch.coverage,
     metrics: patch.metrics
+  };
+}
+
+// A ready event identifies the active service. Patches from a retired stream
+// cannot select a session, even when their generation is higher.
+export function liveProject(
+  read: (signal: AbortSignal) => Promise<ProjectSnapshot>,
+  publish: (state: ProjectState, recovered: boolean) => void,
+  fail: (reason: unknown) => void
+) {
+  let state: ProjectState | undefined;
+  let target: ProjectVersion | undefined;
+  let pending: AbortController | undefined;
+
+  async function load(version?: ProjectVersion): Promise<void> {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    target = version;
+    try {
+      const snapshot = await read(request.signal);
+      if (request.signal.aborted) return;
+      if (target && (snapshot.sessionId !== target.sessionId || snapshot.generation < target.generation)) {
+        // A newer event arrived during the read. Coalesce missed patches into one new snapshot.
+        if (target !== version) return load(target);
+        throw Error('Project snapshot does not match the live service version.');
+      }
+      const recovered = !!state;
+      state = stateFromSnapshot(snapshot);
+      target = state;
+      publish(state, recovered);
+    } catch (reason) {
+      if (!request.signal.aborted) fail(reason);
+    } finally {
+      if (pending === request) pending = undefined;
+    }
+  }
+
+  return {
+    start: () => load(),
+    ready(version: ProjectVersion) {
+      // Legacy servers cannot distinguish restarts, so reconnect with a full read.
+      if (version.sessionId && state?.sessionId === version.sessionId &&
+          state.generation >= version.generation) return;
+      if (pending && !target) {
+        target = version;
+        return;
+      }
+      return load(version);
+    },
+    heartbeat(version: ProjectVersion) {
+      if (pending || (target && target.sessionId !== version.sessionId)) return;
+      if (!state || state.sessionId !== version.sessionId || version.generation > state.generation)
+        return load(version);
+    },
+    patch(patch: ProjectPatch) {
+      if (target && (patch.sessionId !== target.sessionId || patch.generation <= target.generation))
+        return;
+      if (pending) {
+        target = patch;
+        return;
+      }
+      if (!state) return load(patch);
+      const next = applyProjectPatch(state, patch);
+      if (next === state) return load(patch);
+      state = next;
+      target = next;
+      publish(next, false);
+    },
+    close: () => pending?.abort()
   };
 }

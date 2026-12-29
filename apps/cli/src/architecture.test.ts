@@ -272,3 +272,164 @@ describe('architecture and Git', () => {
     }
   });
 });
+
+describe('dependency evidence', () => {
+  const path = 'app/a.ts';
+  const source = 'import "../core/b.js";\n';
+  const oversized = source + '//' + 'x'.repeat(2 * 1024 * 1024);
+  const removed = 'export const b = 1;';
+  const plan = (action: 'add' | 'remove' = 'remove') => ({
+    title: 'Review app to core',
+    files: [path],
+    dependencies: [{ from: 'app', to: 'core', action }]
+  });
+  const unknown = (reason: string, side = 'right') => ({
+    status: 'unknown',
+    observed: false,
+    reason: 'incomplete',
+    gaps: [{ side, path, reason }]
+  });
+
+  const test = it.extend('repo', async ({}, { onCleanup }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'shishan-evidence-'));
+    onCleanup(() => rm(dir, { recursive: true, force: true }));
+    const run = async (...args: string[]) => {
+      const options = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+      return (await exec('git', [...options, ...args], { cwd: dir })).stdout.trim();
+    };
+    await run('init', '-q');
+    await run('config', 'user.name', 'Fixture');
+    await run('config', 'user.email', 'fixture@example.invalid');
+    await mkdir(join(dir, 'app'));
+    await mkdir(join(dir, 'core'));
+    await writeFile(join(dir, 'core/b.ts'), 'export const b = 1;');
+    const importer = join(dir, path);
+    const save = async (text: string, message: string) => {
+      await writeFile(importer, text);
+      await run('add', path, 'core/b.ts');
+      await run('commit', '-qm', message);
+      return run('rev-parse', 'HEAD');
+    };
+    const left = await save(source, 'baseline');
+    const compare = () => compareArchitecture(dir, left);
+    return { dir, run, importer, left, save, compare };
+  });
+
+  test('never confirms removal just because an importer was skipped', async ({ repo }) => {
+    const seen = async (text: string, skipped: boolean) => {
+      await writeFile(repo.importer, text);
+      const pair = await repo.compare();
+      expect(pair.before.dependencies).toHaveLength(1);
+      expect(pair.after.skipped.includes(path)).toBe(skipped);
+      return reviewPlan(plan(), pair).dependencies[0]!;
+    };
+    const kept = await seen(source + '//docs', false);
+    expect(kept.observed).toBe(false);
+    const deleted = await seen(removed, false);
+    expect(deleted.observed).toBe(true);
+    const skipped = await seen(oversized, true);
+    expect(skipped.observed).toBe(false);
+    expect(kept).toMatchObject({ status: 'pending', reason: 'still-present', evidence: [path] });
+    expect(deleted).toMatchObject({ status: 'observed', reason: 'removed', evidence: [path] });
+    expect(skipped).toMatchObject(unknown('too-large'));
+    const pair = await repo.compare();
+    expect(dependencyChanges(pair.before, pair.after)).toEqual([]);
+    expect(reviewPlan({ title: 'Files only', files: [path] }, pair)).toMatchObject({
+      outsideDependencies: [],
+      unknownDependencies: [unknown('too-large')]
+    });
+  });
+
+  test('uses other importers in the same module and ignores unrelated gaps', async ({ repo }) => {
+    const other = 'app/other.ts';
+    await writeFile(repo.importer, oversized);
+    await writeFile(join(repo.dir, other), source);
+    expect(reviewPlan(plan(), await repo.compare()).dependencies).toMatchObject([
+      { status: 'pending', observed: false, reason: 'still-present', evidence: [other] }
+    ]);
+    await writeFile(repo.importer, removed);
+    await writeFile(join(repo.dir, other), oversized);
+    expect(reviewPlan(plan(), await repo.compare()).dependencies).toMatchObject([
+      { status: 'unknown', observed: false, gaps: [{ path: other, reason: 'too-large' }] }
+    ]);
+    await rename(join(repo.dir, other), join(repo.dir, 'unrelated.ts'));
+    const pair = await repo.compare();
+    expect(pair.after.skipped).toEqual(['unrelated.ts']);
+    expect(reviewPlan(plan(), pair).dependencies).toMatchObject([
+      { status: 'observed', observed: true }
+    ]);
+  });
+
+  test('distinguishes a deleted source from a symlink and invalid imports', async ({ repo }) => {
+    const review = async () => reviewPlan(plan(), await repo.compare()).dependencies[0];
+    await rm(repo.importer);
+    expect(await review()).toMatchObject({ status: 'observed', observed: true });
+    await symlink('../core/b.ts', repo.importer);
+    expect(await review()).toMatchObject(unknown('missing'));
+    await rm(repo.importer);
+    await writeFile(repo.importer, source + 'export const broken = ;');
+    expect(await review()).toMatchObject(unknown('syntax-error'));
+    await writeFile(repo.importer, source);
+    await rm(join(repo.dir, 'core/b.ts'));
+    expect(await review()).toMatchObject(unknown('unresolved'));
+  });
+
+  test('requires baseline evidence to credit a removal or addition', async ({ repo }) => {
+    const unread = await repo.save(oversized, 'unreadable baseline');
+    const absent = await repo.save(removed, 'no import');
+    const compare = async (left: string, right: string, action: 'add' | 'remove') => {
+      const pair = await compareArchitecture(repo.dir, left, right);
+      return reviewPlan(plan(action), pair).dependencies[0];
+    };
+    expect(await compare(unread, absent, 'remove')).toMatchObject(unknown('too-large', 'left'));
+    expect(await compare(unread, repo.left, 'add')).toMatchObject(unknown('too-large', 'left'));
+    expect(await compare(absent, absent, 'remove')).toMatchObject({
+      status: 'pending',
+      observed: false,
+      reason: 'absent-before'
+    });
+    expect(await compare(repo.left, repo.left, 'add')).toMatchObject({
+      status: 'pending',
+      observed: false,
+      reason: 'already-present'
+    });
+    expect(await compare(absent, repo.left, 'add')).toMatchObject({
+      status: 'observed',
+      observed: true,
+      reason: 'added'
+    });
+  });
+
+  test('keeps uncertain changes out of confirmed MCP results over stdio', async ({ repo }) => {
+    const right = await repo.save(oversized, 'large comment');
+    const client = new Client({ name: 'evidence', version: '1.0' });
+    const cli = fileURLToPath(new URL('../dist/main.js', import.meta.url));
+    await client.connect(
+      new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp', repo.dir] })
+    );
+    try {
+      const result = await client.callTool({
+        name: 'compare_refs',
+        arguments: { left: repo.left, right, plan: { ...plan(), base: repo.left } }
+      });
+      expect(result.structuredContent).toMatchObject({
+        left: { sha: repo.left },
+        right: { sha: right },
+        incomplete: { left: [], right: [path] },
+        dependencies: [],
+        dependencyReviews: [unknown('too-large')],
+        planReview: {
+          dependencies: [unknown('too-large')],
+          outside: [],
+          outsideDependencies: []
+        },
+        nextOffset: null
+      });
+    } finally {
+      await client.close();
+    }
+    expect(await repo.run('rev-parse', 'HEAD')).toBe(right);
+    expect(await repo.run('status', '--porcelain')).toBe('');
+    expect(await readFile(repo.importer, 'utf8')).toBe(oversized);
+  });
+});
