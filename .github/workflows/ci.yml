@@ -10,7 +10,8 @@ permissions:
 jobs:
   test:
     name: Linux · Node 24
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 has Chromium builds for Ubuntu 24.04. Recheck on upgrade.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out source
