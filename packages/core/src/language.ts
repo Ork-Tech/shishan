@@ -96,6 +96,16 @@ const JAVASCRIPT_STATEMENTS = new Set([
   'enum_declaration'
 ]);
 
+const JAVASCRIPT_NODE_TYPES = {
+  functionTypes: JAVASCRIPT_FUNCTIONS,
+  statementTypes: JAVASCRIPT_STATEMENTS,
+  branchTypes: JAVASCRIPT_BRANCHES,
+  loopTypes: JAVASCRIPT_LOOPS,
+  callTypes: JAVASCRIPT_CALLS,
+  errorTypes: JAVASCRIPT_ERRORS,
+  asyncTypes: JAVASCRIPT_ASYNC
+};
+
 const CPP_FUNCTIONS = new Set(['function_definition']);
 const CPP_BRANCHES = new Set([
   'if_statement',
@@ -156,46 +166,22 @@ const DEFINITIONS: Record<SupportedLanguage, LanguageDefinition> = {
   javascript: {
     id: 'javascript',
     grammar: JavaScript,
-    functionTypes: JAVASCRIPT_FUNCTIONS,
-    statementTypes: JAVASCRIPT_STATEMENTS,
-    branchTypes: JAVASCRIPT_BRANCHES,
-    loopTypes: JAVASCRIPT_LOOPS,
-    callTypes: JAVASCRIPT_CALLS,
-    errorTypes: JAVASCRIPT_ERRORS,
-    asyncTypes: JAVASCRIPT_ASYNC
+    ...JAVASCRIPT_NODE_TYPES
   },
   jsx: {
     id: 'jsx',
     grammar: JavaScript,
-    functionTypes: JAVASCRIPT_FUNCTIONS,
-    statementTypes: JAVASCRIPT_STATEMENTS,
-    branchTypes: JAVASCRIPT_BRANCHES,
-    loopTypes: JAVASCRIPT_LOOPS,
-    callTypes: JAVASCRIPT_CALLS,
-    errorTypes: JAVASCRIPT_ERRORS,
-    asyncTypes: JAVASCRIPT_ASYNC
+    ...JAVASCRIPT_NODE_TYPES
   },
   typescript: {
     id: 'typescript',
     grammar: TypeScript.typescript,
-    functionTypes: JAVASCRIPT_FUNCTIONS,
-    statementTypes: JAVASCRIPT_STATEMENTS,
-    branchTypes: JAVASCRIPT_BRANCHES,
-    loopTypes: JAVASCRIPT_LOOPS,
-    callTypes: JAVASCRIPT_CALLS,
-    errorTypes: JAVASCRIPT_ERRORS,
-    asyncTypes: JAVASCRIPT_ASYNC
+    ...JAVASCRIPT_NODE_TYPES
   },
   tsx: {
     id: 'tsx',
     grammar: TypeScript.tsx,
-    functionTypes: JAVASCRIPT_FUNCTIONS,
-    statementTypes: JAVASCRIPT_STATEMENTS,
-    branchTypes: JAVASCRIPT_BRANCHES,
-    loopTypes: JAVASCRIPT_LOOPS,
-    callTypes: JAVASCRIPT_CALLS,
-    errorTypes: JAVASCRIPT_ERRORS,
-    asyncTypes: JAVASCRIPT_ASYNC
+    ...JAVASCRIPT_NODE_TYPES
   }
 };
 
